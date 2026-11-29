@@ -130,6 +130,62 @@ function getStatDepartmentDashboardData(mysqli $conn): array {
         LIMIT 12
     ");
 
+    // Average FINAL course grades by the DEPARTMENT OFFERING THE COURSE (not the student's home department).
+    // A grade is converted using the same 4.0 scale as getGradePoint() in student_helpers.php.
+    // Each graded course attempt is weighted by its course credits, like the university GPA calculation.
+    // STUDENT_HISTORY takes precedence over an ENROLLMENT row for the same Student_ID + CRN.
+    // Midterm_Grade and ungraded/non-GPA marks are excluded. Each row remains aggregate-only.
+    $departmentGradesResult = $conn->query("
+        SELECT d.Department_Name AS label,
+               ROUND(SUM(graded.grade_points * graded.Course_Credits) /
+                     NULLIF(SUM(graded.Course_Credits), 0), 2) AS average_gpa,
+               COUNT(*) AS graded_attempts
+        FROM (
+            SELECT c.Department_ID, c.Course_Credits,
+                   CASE UPPER(TRIM(grade_rows.Grade))
+                       WHEN 'A' THEN 4.0
+                       WHEN 'A-' THEN 3.7
+                       WHEN 'B+' THEN 3.3
+                       WHEN 'B' THEN 3.0
+                       WHEN 'B-' THEN 2.7
+                       WHEN 'C+' THEN 2.3
+                       WHEN 'C' THEN 2.0
+                       WHEN 'C-' THEN 1.7
+                       WHEN 'D+' THEN 1.3
+                       WHEN 'D' THEN 1.0
+                       WHEN 'F' THEN 0.0
+                       ELSE NULL
+                   END AS grade_points
+            FROM (
+                SELECT h.Student_ID, h.CRN, h.Course_ID, h.Grade
+                FROM STUDENT_HISTORY h
+                UNION ALL
+                SELECT e.Student_ID, e.CRN, cs.Course_ID, e.Grade
+                FROM ENROLLMENT e
+                JOIN COURSE_SECTIONS cs ON cs.CRN = e.CRN
+                WHERE NOT EXISTS (
+                    SELECT 1 FROM STUDENT_HISTORY h
+                    WHERE h.Student_ID = e.Student_ID AND h.CRN = e.CRN
+                )
+            ) grade_rows
+            JOIN COURSES c ON c.Course_ID = grade_rows.Course_ID
+            WHERE c.Course_Credits > 0
+        ) graded
+        JOIN DEPARTMENT d ON d.Department_ID = graded.Department_ID
+        WHERE graded.grade_points IS NOT NULL
+        GROUP BY d.Department_ID, d.Department_Name
+        ORDER BY average_gpa DESC, d.Department_Name ASC
+    ");
+    $departmentGrades = [];
+    while ($row = $departmentGradesResult->fetch_assoc()) {
+        $departmentGrades[] = [
+            'label' => (string)$row['label'],
+            'average' => (float)$row['average_gpa'],
+            'graded_attempts' => (int)$row['graded_attempts'],
+        ];
+    }
+    $departmentGradesResult->free();
+
     // Full-time / part-time values are stored in the respective student subtype tables.
     $attendanceTypes = getStatCategoryCounts($conn, "
         SELECT COALESCE(NULLIF(ug.Undergrad_Type, ''), NULLIF(g.Grad_Type, ''), 'Not recorded') AS label,
@@ -190,6 +246,7 @@ function getStatDepartmentDashboardData(mysqli $conn): array {
         'student_levels' => $studentLevels,
         'class_standing' => $classStanding,
         'departments' => $departments,
+        'department_grades' => $departmentGrades,
         'attendance_types' => $attendanceTypes,
         'faculty_ranks' => $facultyRanks,
         'popular_majors' => $popularMajors,
