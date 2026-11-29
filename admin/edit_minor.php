@@ -133,7 +133,7 @@ $canWrite = ((int)($_SESSION['Security_Level'] ?? 1) >= 2);
                 <h5 class="fw-bold mb-0">1. Minor Track Attributes</h5>
             </div>
             <div class="card-body p-4 pt-0">
-                <form action="edit_minor_process.php" method="POST">
+                <form action="majors_minors_process.php" method="POST">
                     <input type="hidden" name="action" value="update_metadata">
                     <input type="hidden" name="minor_id" value="<?= (int)$minor['Minor_ID'] ?>">
 
@@ -246,7 +246,7 @@ $canWrite = ((int)($_SESSION['Security_Level'] ?? 1) >= 2);
                                         </td>
                                         <?php if ($canWrite): ?>
                                             <td class="text-end pe-4">
-                                                <form action="edit_minor_process.php" method="POST" class="d-inline" onsubmit="return confirm('Remove course <?= htmlspecialchars($rc['Course_ID']) ?> from this minor requirements?');">
+                                                <form action="majors_minors_process.php" method="POST" class="d-inline" onsubmit="return confirm('Remove course <?= htmlspecialchars($rc['Course_ID']) ?> from this minor requirements?');">
                                                     <input type="hidden" name="action" value="remove_course">
                                                     <input type="hidden" name="minor_id" value="<?= (int)$minor['Minor_ID'] ?>">
                                                     <input type="hidden" name="course_id" value="<?= htmlspecialchars($rc['Course_ID']) ?>">
@@ -268,7 +268,7 @@ $canWrite = ((int)($_SESSION['Security_Level'] ?? 1) >= 2);
                 <!-- Add Course Requirement Form -->
                 <div class="card-footer bg-light p-4 border-top">
                     <h6 class="fw-bold mb-3">+ Add Course to Minor Requirements</h6>
-                    <form action="edit_minor_process.php" method="POST" class="row g-2 align-items-center">
+                    <form action="majors_minors_process.php" method="POST" class="row g-2 align-items-center">
                         <input type="hidden" name="action" value="add_course">
                         <input type="hidden" name="minor_id" value="<?= (int)$minor['Minor_ID'] ?>">
 
