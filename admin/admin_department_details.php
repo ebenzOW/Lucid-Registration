@@ -6,8 +6,8 @@
 
 require_once 'admin_guard.php';
 require_once '../db_connect.php';
-require_once '../department_helpers.php';
-require_once '../profile_hover_card.php';
+require_once __DIR__ . '/../includes/department_helpers.php';
+require_once __DIR__ . '/../includes/ui_helpers.php';
 
 $admin_id = (int)$userID;
 $canWrite = ((int)($_SESSION['Security_Level'] ?? 1) >= 2);
@@ -100,13 +100,11 @@ if ($departmentId === false || $departmentId === null) {
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title><?= $department ? escapeHtml($department['Department_Name']) : 'Department Details' ?> | Lucid University Admin</title>
     <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" rel="stylesheet">
-    <style>
-        <?= getProfileHoverCardStyles() ?>
-    </style>
+    
 </head>
 <body class="bg-light d-flex flex-column min-vh-100">
-    <!-- Unified Admin Top Navigation -->
-    <?= renderAdminNavbar($conn, $admin_id, basename($_SERVER['PHP_SELF'])) ?>
+   // Why: Passing 'manage_departments.php' keeps the "Departments" nav tab active while viewing an individual department detail page.
+    <?= renderAdminNavbar($conn, $admin_id, 'manage_departments.php') ?>
 
     <main class="container-fluid px-lg-5 mb-5 flex-grow-1">
         <?php if ($flash): ?>
