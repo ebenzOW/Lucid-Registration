@@ -72,7 +72,7 @@ $advStmt->close();
                 </div>
             </div>
             <div>
-                <a href="dashboard.php" class="btn btn-outline-secondary btn-sm">&larr; Back to Dashboard</a>
+                <a href="admin_dashboard.php" class="btn btn-outline-secondary btn-sm">&larr; Back to Dashboard</a>
             </div>
         </div>
 
@@ -331,13 +331,13 @@ $advStmt->close();
                             <div class="col-md-4">
                                 <label for="stat_employment_status" class="form-label small fw-bold">Employment Status</label>
                                 <input type="text" name="stat_employment_status" id="stat_employment_status" class="form-control" value="Full-Time" readonly>
-                                <div class="form-text text-muted">Stat-Dept staff must be Full-Time per SRS regulations.</div>
+                                <div class="form-text text-muted">Stat-Dept staff must be Full-Time per university policy.</div>
                             </div>
                         </div>
                     </div>
 
                     <div class="d-flex gap-2 justify-content-end border-top pt-3">
-                        <a href="dashboard.php" class="btn btn-outline-secondary">Cancel</a>
+                        <a href="admin_dashboard.php" class="btn btn-outline-secondary">Cancel</a>
                         <button type="submit" class="btn btn-primary px-4">
                             Create User Account
                         </button>
