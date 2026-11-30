@@ -237,6 +237,13 @@ function searchMasterSchedule(mysqli $conn, array $filters = []): array {
         $where[] = "cs.Available_seats > 0";
     }
 
+    // 10b. course_type (Undergraduate vs Graduate)
+    if (!empty($filters['course_type']) && in_array($filters['course_type'], ['Undergraduate', 'Graduate'], true)) {
+        $where[] = "c.Course_Type = ?";
+        $params[] = $filters['course_type'];
+        $types .= "s";
+    }
+
     // 11. status filtering:
     // If !empty($filters['status']) && $filters['status'] !== 'All' ('Active', 'Past', 'Cancelled'), filter COALESCE(cs.Status, 'Active') = ?
     // Else if empty($filters['include_cancelled']), filter COALESCE(cs.Status, 'Active') <> 'Cancelled'

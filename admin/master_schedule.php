@@ -60,6 +60,7 @@ if ($selected_sem_id == 202608) {
 // 4. Extract Filter Query Parameters
 $filterCrn        = isset($_GET['crn']) ? filter_var($_GET['crn'], FILTER_VALIDATE_INT) : null;
 $filterDept       = isset($_GET['dept']) ? filter_var($_GET['dept'], FILTER_VALIDATE_INT) : null;
+$filterCourseType = isset($_GET['course_type']) && in_array($_GET['course_type'], ['Undergraduate', 'Graduate'], true) ? $_GET['course_type'] : '';
 $filterSearch     = isset($_GET['search']) ? trim($_GET['search']) : '';
 $filterSection    = (isset($_GET['section']) && trim($_GET['section']) !== '') ? trim($_GET['section']) : null;
 $filterTimeSlot   = isset($_GET['time_slot_id']) ? filter_var($_GET['time_slot_id'], FILTER_VALIDATE_INT) : null;
@@ -73,6 +74,7 @@ $searchFilters = [
     'semester_id'       => $selected_sem_id,
     'crn'               => $filterCrn,
     'dept'              => $filterDept,
+    'course_type'       => $filterCourseType,
     'search'            => $filterSearch,
     'section'           => $filterSection,
     'time_slot_id'      => $filterTimeSlot,
@@ -187,7 +189,7 @@ if ($attendance_crn) {
                 <a href="create_course_section.php" class="btn btn-success shadow-sm">
                     + Create Course Section
                 </a>
-                <a href="dashboard.php" class="btn btn-outline-secondary shadow-sm">
+                <a href="admin_dashboard.php" class="btn btn-outline-secondary shadow-sm">
                     &larr; Return to Dashboard
                 </a>
             </div>
@@ -355,8 +357,18 @@ if ($attendance_crn) {
                             </select>
                         </div>
 
+                        <!-- 10b. Course Level (Grad vs Undergrad) -->
+                        <div class="col-md-2">
+                            <label for="filter_course_type" class="form-label fw-semibold small text-muted">Course Level</label>
+                            <select name="course_type" id="filter_course_type" class="form-select">
+                                <option value="" <?= $filterCourseType === '' ? 'selected' : '' ?>>All Levels</option>
+                                <option value="Undergraduate" <?= $filterCourseType === 'Undergraduate' ? 'selected' : '' ?>>Undergraduate</option>
+                                <option value="Graduate" <?= $filterCourseType === 'Graduate' ? 'selected' : '' ?>>Graduate</option>
+                            </select>
+                        </div>
+
                         <!-- 11. Open Seats Only & Filter Actions -->
-                        <div class="col-md-10 d-flex align-items-end justify-content-between flex-wrap gap-2">
+                        <div class="col-md-8 d-flex align-items-end justify-content-between flex-wrap gap-2">
                             <div class="form-check">
                                 <input class="form-check-input" type="checkbox" name="open_only" value="1" id="filter_open_only" <?= $filterOpenOnly ? 'checked' : '' ?>>
                                 <label class="form-check-label fw-semibold text-secondary" for="filter_open_only">

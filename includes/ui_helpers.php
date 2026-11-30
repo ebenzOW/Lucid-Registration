@@ -117,7 +117,7 @@ function renderFacultyLink($faculty_id, $instructor_name, $root_prefix = '../'):
  */
 function renderAdminNavbar(mysqli $conn, int $admin_id, string $activeFile = ''): string {
     $navItems = [
-        'dashboard.php'              => 'Dashboard',
+        'admin_dashboard.php'        => 'Dashboard',
         'master_schedule.php'        => 'Master Schedule',
         'create_user.php'            => 'Create User',
         'view_users.php'             => 'View Users',
@@ -148,7 +148,7 @@ function renderAdminNavbar(mysqli $conn, int $admin_id, string $activeFile = '')
     return <<<HTML
     <nav class="navbar navbar-expand-xl navbar-dark bg-dark mb-4 shadow-sm">
         <div class="container-fluid px-lg-5">
-            <a class="navbar-brand fw-bold text-nowrap" href="dashboard.php">Lucid University <span class="badge bg-danger ms-1">Admin</span></a>
+            <a class="navbar-brand fw-bold" href="admin_dashboard.php">Lucid University <span class="badge bg-danger ms-1">Admin</span></a>
             <button class="navbar-toggler" type="button" data-bs-toggle="collapse" data-bs-target="#adminNav" aria-controls="adminNav" aria-expanded="false" aria-label="Toggle navigation">
                 <span class="navbar-toggler-icon"></span>
             </button>
@@ -173,15 +173,14 @@ HTML;
  */
 function renderStudentNavbar(mysqli $conn, int $student_id, string $activeFile = ''): string {
     $navItems = [
-        'dashboard.php'        => 'Dashboard',
-        'schedule.php'         => 'Schedule',
-        'master_schedule.php'  => 'Master Schedule',
-        'register.php'         => 'Register',
-        'transcript.php'       => 'Transcript',
-        'degree_audit.php'     => 'Degree Audit',
-        'holds.php'            => 'Holds',
-        'majors_minors.php'    => 'Majors & Minors',
-        'profile_requests.php' => 'Profile Requests',
+        'student_dashboard.php'       => 'Dashboard',
+        'schedule.php'        => 'My Schedule',
+        'master_schedule.php' => 'Master Schedule',
+        'register.php'        => 'Register / Add-Drop',
+        'transcript.php'      => 'Transcript',
+        'degree_audit.php'    => 'Degree Audit',
+        'holds.php'           => 'Holds',
+        'majors_minors.php'   => 'Majors & Minors',
     ];
 
     $profileHtml = getUserNavbarProfileHtml($conn, $student_id, 'Student');
@@ -198,9 +197,9 @@ function renderStudentNavbar(mysqli $conn, int $student_id, string $activeFile =
     }
 
     return <<<HTML
-    <nav class="navbar navbar-expand-xl navbar-dark bg-dark mb-4 shadow-sm">
-        <div class="container-fluid px-lg-4 px-xl-5">
-            <a class="navbar-brand fw-bold text-nowrap" href="dashboard.php">Lucid University</a>
+    <nav class="navbar navbar-expand-lg navbar-dark bg-dark mb-4 shadow-sm">
+        <div class="container">
+            <a class="navbar-brand fw-bold" href="student_dashboard.php">Lucid University</a>
             <button class="navbar-toggler" type="button" data-bs-toggle="collapse" data-bs-target="#studentNav" aria-controls="studentNav" aria-expanded="false" aria-label="Toggle navigation">
                 <span class="navbar-toggler-icon"></span>
             </button>
@@ -223,10 +222,9 @@ HTML;
 /**
  * Render unified Bootstrap 5.3 navigation bar for Faculty pages.
  */
-function renderFacultyNavbar(mysqli $conn, int $faculty_id, string $activePage = 'dashboard.php'): string {
-
+function renderFacultyNavbar(mysqli $conn, int $faculty_id, string $activePage = 'faculty_dashboard.php'): string {
+    $isDashboard = ($activePage === 'faculty_dashboard.php');
     $isAdvisees = in_array($activePage, ['view_advisees.php', 'advisee_degree_audit.php'], true);
-    $isDashboard       = ($activePage === 'dashboard.php');
     $isProfile         = ($activePage === 'user_profile.php');
     $isProfileRequests = ($activePage === 'profile_requests.php');
 
@@ -248,7 +246,7 @@ function renderFacultyNavbar(mysqli $conn, int $faculty_id, string $activePage =
     return <<<HTML
     <nav class="navbar navbar-expand-lg navbar-dark bg-dark mb-4 shadow-sm">
         <div class="container">
-            <a class="navbar-brand fw-bold text-nowrap" href="dashboard.php">
+            <a class="navbar-brand fw-bold" href="faculty_dashboard.php">
                 Lucid University <span class="badge bg-warning text-dark ms-1">Faculty</span>
             </a>
             <button class="navbar-toggler" type="button" data-bs-toggle="collapse" data-bs-target="#facultyNav" aria-controls="facultyNav" aria-expanded="false" aria-label="Toggle navigation">
@@ -257,7 +255,7 @@ function renderFacultyNavbar(mysqli $conn, int $faculty_id, string $activePage =
             <div class="collapse navbar-collapse" id="facultyNav">
                 <ul class="navbar-nav me-auto mb-2 mb-lg-0">
                     <li class="nav-item">
-                        <a class="nav-link text-nowrap{$dashActiveClass}"{$dashAria} href="dashboard.php">Dashboard &amp; Current Sections</a>
+                        <a class="nav-link{$dashActiveClass}"{$dashAria} href="faculty_dashboard.php">Dashboard &amp; Current Sections</a>
                     </li>
                     <li class="nav-item">
                         <a class="nav-link text-nowrap{$profActiveClass}"{$profAria} href="../user_profile.php?user_id={$escapedFacultyId}">My Profile</a>
@@ -270,9 +268,7 @@ function renderFacultyNavbar(mysqli $conn, int $faculty_id, string $activePage =
                         <a class="nav-link{$profActiveClass}"{$profAria} href="../user_profile.php?user_id={$escapedFacultyId}">My Profile</a>
                     </li>
                     <li class="nav-item">
-
                         <a class="nav-link text-nowrap{$reqActiveClass}"{$reqAria} href="profile_requests.php">Profile Requests</a>
-
                     </li>
 
                 </ul>

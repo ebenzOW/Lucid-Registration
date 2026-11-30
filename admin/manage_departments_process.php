@@ -3,8 +3,9 @@
  * Lucid University Course Registration System
  * Admin Portal - Department Management Request Processor
  *
- * Processes department creation, updates, and deletion using server-side
- * validations and authorization checks.
+ * Processes department creation, updates, deletion, Department Roster assignments,
+ * and Department Leadership / Manager positions using server-side validations
+ * and authorization checks.
  */
 
 ob_start();
@@ -20,15 +21,31 @@ $action = (string) ($_POST['action'] ?? '');
 $departmentId = filter_var($_POST['department_id'] ?? null, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
 $transactionActive = false;
 
-// Only edits submitted from a department details page return to that page.
+$rosterAndManagerActions = ['add_roster_member', 'remove_roster_member', 'add_manager', 'remove_manager'];
+
+// Return to the department details page for roster/manager actions or edits from details.
 $redirectUrl = 'manage_departments.php';
-if ($action === 'update' && ($_POST['return_to'] ?? '') === 'details'
-    && $departmentId !== false && $departmentId !== null) {
+if (
+    ($departmentId !== false && $departmentId !== null) &&
+    (in_array($action, $rosterAndManagerActions, true) || ($action === 'update' && ($_POST['return_to'] ?? '') === 'details'))
+) {
     $redirectUrl = 'admin_department_details.php?department_id=' . (int)$departmentId;
 }
 
+/**
+ * Helper: verify that a faculty member belongs to the specified department's roster.
+ */
+function isFacultyInDepartmentRoster(mysqli $conn, int $departmentId, int $facultyId): bool {
+    $stmt = $conn->prepare('SELECT 1 FROM DEPARTMENT_ROSTER WHERE Department_ID = ? AND Faculty_ID = ?');
+    $stmt->bind_param('ii', $departmentId, $facultyId);
+    $stmt->execute();
+    $found = $stmt->get_result()->fetch_row() !== null;
+    $stmt->close();
+    return $found;
+}
+
 try {
-    //Enforce administrator write permission (Security Level >= 2).
+    // Enforce administrator write permission (Security Level >= 2).
     requireAdminWriteAccess();
 
     $submittedToken = (string) ($_POST['csrf_token'] ?? '');
@@ -37,15 +54,17 @@ try {
         throw new DomainException('Your form expired or the security token was invalid. Refresh the page and try again.');
     }
 
-    //Validate the requested action and department ID.
-    if (!in_array($action, ['create', 'update', 'delete'], true)) {
+    $validActions = array_merge(['create', 'update', 'delete'], $rosterAndManagerActions);
+    if (!in_array($action, $validActions, true)) {
         throw new DomainException('Invalid department action.');
     }
     if ($departmentId === false || $departmentId === null) {
         throw new DomainException('Please provide a valid positive Department ID.');
     }
 
-    //Create or update the department record.
+    // -------------------------------------------------------------------------
+    // 1. CREATE OR UPDATE DEPARTMENT
+    // -------------------------------------------------------------------------
     if ($action === 'create' || $action === 'update') {
         $name = trim((string) ($_POST['department_name'] ?? ''));
         $email = trim((string) ($_POST['department_email'] ?? ''));
@@ -75,6 +94,11 @@ try {
         }
 
         if ($action === 'create') {
+            // A brand-new department has no roster members yet; enforce department membership before Chair appointment.
+            if ($chairId !== null) {
+                throw new DomainException('A Department Chair must already belong to the department roster. Create the department first, add faculty to its Department Roster, and then assign a Chair.');
+            }
+
             $stmt = $conn->prepare('SELECT 1 FROM DEPARTMENT WHERE Department_ID = ?');
             $stmt->bind_param('i', $departmentId);
             $stmt->execute();
@@ -89,15 +113,9 @@ try {
             $stmt->bind_param('issssi', $departmentId, $name, $email, $phone, $officeId, $chairId);
             $stmt->execute();
             $stmt->close();
-            $success = "Department “{$name}” created successfully.";
+            $success = "Department “{$name}” created successfully. Open its details page to assign faculty to the Department Roster.";
         } else {
-            $stmt = $conn->prepare('UPDATE DEPARTMENT
-                SET Department_Name = ?, Department_Email = ?, Department_Phone = ?, Office_ID = ?, Chair_ID = ?
-                WHERE Department_ID = ?');
-            $stmt->bind_param('ssssii', $name, $email, $phone, $officeId, $chairId, $departmentId);
-            $stmt->execute();
-            $stmt->close();
-            // MySQL affected_rows is 0 when data did not change: check existence separately.
+            // Verify department exists first.
             $stmt = $conn->prepare('SELECT 1 FROM DEPARTMENT WHERE Department_ID = ?');
             $stmt->bind_param('i', $departmentId);
             $stmt->execute();
@@ -106,14 +124,205 @@ try {
             if (!$exists) {
                 throw new DomainException('That department does not exist.');
             }
+
+            // Strictly enforce that the assigned Chair belongs to THIS department's roster.
+            if ($chairId !== null && !isFacultyInDepartmentRoster($conn, (int)$departmentId, (int)$chairId)) {
+                throw new DomainException('Only faculty assigned to this department\'s roster can be appointed as Department Chair. Add them to the Department Roster first.');
+            }
+
+            $stmt = $conn->prepare('UPDATE DEPARTMENT
+                SET Department_Name = ?, Department_Email = ?, Department_Phone = ?, Office_ID = ?, Chair_ID = ?
+                WHERE Department_ID = ?');
+            $stmt->bind_param('ssssii', $name, $email, $phone, $officeId, $chairId, $departmentId);
+            $stmt->execute();
+            $stmt->close();
             $success = "Department “{$name}” updated successfully.";
         }
+
+    // -------------------------------------------------------------------------
+    // 2. ADD FACULTY TO DEPARTMENT ROSTER
+    // -------------------------------------------------------------------------
+    } elseif ($action === 'add_roster_member') {
+        $facultyId = filter_var($_POST['faculty_id'] ?? null, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
+        $percentRaw = trim((string) ($_POST['percent_time'] ?? '100'));
+        $dateRaw = trim((string) ($_POST['date_of_assignment'] ?? date('Y-m-d')));
+
+        if ($facultyId === false || $facultyId === null) {
+            throw new DomainException('Please select a valid faculty member to assign.');
+        }
+        if (!is_numeric($percentRaw) || (float)$percentRaw <= 0 || (float)$percentRaw > 100) {
+            throw new DomainException('Percent time must be a number between 1 and 100.');
+        }
+        $percentTime = round((float)$percentRaw, 2);
+        if (!preg_match('/^\d{4}-\d{2}-\d{2}$/', $dateRaw)) {
+            $dateRaw = date('Y-m-d');
+        }
+
+        $conn->begin_transaction();
+        $transactionActive = true;
+
+        // Verify department exists
+        $deptStmt = $conn->prepare('SELECT Department_Name FROM DEPARTMENT WHERE Department_ID = ? FOR UPDATE');
+        $deptStmt->bind_param('i', $departmentId);
+        $deptStmt->execute();
+        $deptRow = $deptStmt->get_result()->fetch_assoc();
+        $deptStmt->close();
+        if (!$deptRow) {
+            throw new DomainException('The selected department does not exist.');
+        }
+
+        // Verify faculty exists and check Faculty_Type for institutional department cap
+        $facStmt = $conn->prepare('
+            SELECT f.Faculty_ID, f.Faculty_Type, u.User_FName, u.User_LName
+            FROM FACULTY f
+            JOIN `USER` u ON f.Faculty_ID = u.User_ID
+            WHERE f.Faculty_ID = ?
+            FOR UPDATE
+        ');
+        $facStmt->bind_param('i', $facultyId);
+        $facStmt->execute();
+        $facRow = $facStmt->get_result()->fetch_assoc();
+        $facStmt->close();
+        if (!$facRow) {
+            throw new DomainException('The selected faculty member could not be found.');
+        }
+
+        if (isFacultyInDepartmentRoster($conn, (int)$departmentId, (int)$facultyId)) {
+            throw new DomainException($facRow['User_FName'] . ' ' . $facRow['User_LName'] . ' is already assigned to this department\'s roster.');
+        }
+
+        // Enforce institutional cap: Part-Time max 1 department; Full-Time max 3 departments.
+        $cntStmt = $conn->prepare('SELECT COUNT(*) AS dept_count FROM DEPARTMENT_ROSTER WHERE Faculty_ID = ?');
+        $cntStmt->bind_param('i', $facultyId);
+        $cntStmt->execute();
+        $currentDeptCount = (int)($cntStmt->get_result()->fetch_assoc()['dept_count'] ?? 0);
+        $cntStmt->close();
+
+        $isPartTime = (stripos((string)$facRow['Faculty_Type'], 'Part') !== false);
+        $maxDepts = $isPartTime ? 1 : 3;
+        if ($currentDeptCount >= $maxDepts) {
+            $typeLabel = $isPartTime ? 'Part-Time' : 'Full-Time';
+            throw new DomainException(
+                "Cannot assign {$facRow['User_FName']} {$facRow['User_LName']}: {$typeLabel} faculty may belong to at most {$maxDepts} department(s) (currently assigned to {$currentDeptCount})."
+            );
+        }
+
+        $insStmt = $conn->prepare('
+            INSERT INTO DEPARTMENT_ROSTER (Department_ID, Faculty_ID, Date_of_Assignment, Percent_Time)
+            VALUES (?, ?, ?, ?)
+        ');
+        $insStmt->bind_param('iisd', $departmentId, $facultyId, $dateRaw, $percentTime);
+        $insStmt->execute();
+        $insStmt->close();
+
+        $conn->commit();
+        $transactionActive = false;
+        $success = "{$facRow['User_FName']} {$facRow['User_LName']} has been assigned to the {$deptRow['Department_Name']} roster.";
+
+    // -------------------------------------------------------------------------
+    // 3. REMOVE FACULTY FROM DEPARTMENT ROSTER
+    // -------------------------------------------------------------------------
+    } elseif ($action === 'remove_roster_member') {
+        $facultyId = filter_var($_POST['faculty_id'] ?? null, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
+        if ($facultyId === false || $facultyId === null) {
+            throw new DomainException('Invalid faculty member specified for removal.');
+        }
+
+        $conn->begin_transaction();
+        $transactionActive = true;
+
+        // Prevent removing current Department Chair while still appointed as Chair.
+        $chairChk = $conn->prepare('SELECT Chair_ID FROM DEPARTMENT WHERE Department_ID = ? FOR UPDATE');
+        $chairChk->bind_param('i', $departmentId);
+        $chairChk->execute();
+        $deptChairRow = $chairChk->get_result()->fetch_assoc();
+        $chairChk->close();
+        if (!$deptChairRow) {
+            throw new DomainException('The selected department does not exist.');
+        }
+        if ((int)($deptChairRow['Chair_ID'] ?? 0) === (int)$facultyId) {
+            throw new DomainException('Cannot remove the current Department Chair from the roster. Unassign or replace the Department Chair first.');
+        }
+
+        // Prevent removing faculty who currently hold a position in DEPARTMENT_MANAGERS.
+        $mgrChk = $conn->prepare('SELECT Role FROM DEPARTMENT_MANAGERS WHERE Department_ID = ? AND Faculty_ID = ?');
+        $mgrChk->bind_param('ii', $departmentId, $facultyId);
+        $mgrChk->execute();
+        $mgrRow = $mgrChk->get_result()->fetch_assoc();
+        $mgrChk->close();
+        if ($mgrRow) {
+            throw new DomainException('Cannot remove this faculty member while they hold the department position "' . $mgrRow['Role'] . '". Remove their position first.');
+        }
+
+        $delStmt = $conn->prepare('DELETE FROM DEPARTMENT_ROSTER WHERE Department_ID = ? AND Faculty_ID = ?');
+        $delStmt->bind_param('ii', $departmentId, $facultyId);
+        $delStmt->execute();
+        $affected = $delStmt->affected_rows;
+        $delStmt->close();
+
+        if ($affected === 0) {
+            throw new DomainException('That faculty member is not currently on this department\'s roster.');
+        }
+
+        $conn->commit();
+        $transactionActive = false;
+        $success = 'Faculty member removed from the department roster.';
+
+    // -------------------------------------------------------------------------
+    // 4. ASSIGN OTHER DEPARTMENT POSITION (DEPARTMENT_MANAGERS)
+    // -------------------------------------------------------------------------
+    } elseif ($action === 'add_manager') {
+        $facultyId = filter_var($_POST['faculty_id'] ?? null, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
+        $role = trim((string) ($_POST['role'] ?? ''));
+
+        if ($facultyId === false || $facultyId === null) {
+            throw new DomainException('Please select a valid faculty member from the department roster.');
+        }
+        if ($role === '' || strlen($role) > 50) {
+            throw new DomainException('Position title must be between 1 and 50 characters.');
+        }
+
+        // Strictly enforce department roster membership before assigning any position.
+        if (!isFacultyInDepartmentRoster($conn, (int)$departmentId, (int)$facultyId)) {
+            throw new DomainException('Only faculty assigned to this department\'s roster can be assigned to a department position. Add them to the Department Roster first.');
+        }
+
+        $stmt = $conn->prepare('
+            INSERT INTO DEPARTMENT_MANAGERS (Department_ID, Faculty_ID, Role)
+            VALUES (?, ?, ?)
+            ON DUPLICATE KEY UPDATE Role = VALUES(Role)
+        ');
+        $stmt->bind_param('iis', $departmentId, $facultyId, $role);
+        $stmt->execute();
+        $stmt->close();
+
+        $success = "Department position “{$role}” saved successfully.";
+
+    // -------------------------------------------------------------------------
+    // 5. REMOVE OTHER DEPARTMENT POSITION (DEPARTMENT_MANAGERS)
+    // -------------------------------------------------------------------------
+    } elseif ($action === 'remove_manager') {
+        $facultyId = filter_var($_POST['faculty_id'] ?? null, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
+        if ($facultyId === false || $facultyId === null) {
+            throw new DomainException('Invalid faculty member specified.');
+        }
+
+        $stmt = $conn->prepare('DELETE FROM DEPARTMENT_MANAGERS WHERE Department_ID = ? AND Faculty_ID = ?');
+        $stmt->bind_param('ii', $departmentId, $facultyId);
+        $stmt->execute();
+        $stmt->close();
+
+        $success = 'Department position removed successfully.';
+
+    // -------------------------------------------------------------------------
+    // 6. DELETE DEPARTMENT
+    // -------------------------------------------------------------------------
     } else {
         if (($_POST['delete_confirmation'] ?? '') !== 'DELETE') {
             throw new DomainException('To delete a department, type DELETE exactly as shown.');
         }
 
-        //Lock the department before checking for dependent records.
+        // Lock the department before checking for dependent records.
         $conn->begin_transaction();
         $transactionActive = true;
         $stmt = $conn->prepare('SELECT Department_Name FROM DEPARTMENT WHERE Department_ID = ? FOR UPDATE');
@@ -125,8 +334,6 @@ try {
             throw new DomainException('The selected department no longer exists.');
         }
 
-        // DEPARTMENT has ON DELETE CASCADE children in the university schema.
-        // Never silently remove their majors, minors, courses, or related records.
         // Prevent cascading deletes of related academic and personnel records.
         $dependencies = [
             'majors' => ['MAJORS', 'Department_ID'],
@@ -138,7 +345,6 @@ try {
         ];
         $blocking = [];
         foreach ($dependencies as $label => [$table, $column]) {
-            // Identifiers above are static constants defined in the code, not user input.
             $stmt = $conn->prepare("SELECT COUNT(*) AS total FROM `$table` WHERE `$column` = ?");
             $stmt->bind_param('i', $departmentId);
             $stmt->execute();
@@ -174,7 +380,7 @@ try {
         $error = $e->getMessage();
     } else {
         error_log('Department CRUD failed: ' . $e->getMessage());
-        $error = 'The operation could not be completed. Check that the department information is valid and any selected office or chair exists.';
+        $error = 'The operation could not be completed. Check that the department information is valid and any selected office or faculty member exists.';
     }
     $_SESSION['department_admin_flash'] = ['type' => 'danger', 'message' => $error];
 }
