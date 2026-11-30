@@ -9,33 +9,33 @@
 require_once 'student_guard.php';
 $student_id = (int)$userID;
 
+require_once '../db_connect.php';
+require_once __DIR__ . '/../includes/schedule_helpers.php';
+require_once __DIR__ . '/../includes/student_helpers.php';
+
 // Validate Request Method
-$post_semester = filter_var($_POST['semester'] ?? null, FILTER_VALIDATE_INT) ?: 202608;
+$post_semester = filter_var($_POST['semester'] ?? null, FILTER_VALIDATE_INT) ?: (getCurrentSemesterId($conn) ?? 0);
+$fallbackRedirect = $post_semester > 0 ? ("register.php?semester=" . (int)$post_semester) : "register.php";
 
 if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
     $_SESSION['flash_error'] = "Invalid request method.";
-    header("Location: register.php?semester=" . (int)$post_semester);
+    header("Location: " . $fallbackRedirect);
     exit;
 }
 
 // Validate CRN input
 if (!isset($_POST['crn']) || empty($_POST['crn'])) {
     $_SESSION['flash_error'] = "Please select a course section to register.";
-    header("Location: register.php?semester=" . (int)$post_semester);
+    header("Location: " . $fallbackRedirect);
     exit;
 }
 
 $crn = filter_var($_POST['crn'], FILTER_VALIDATE_INT);
 if ($crn === false || $crn <= 0) {
     $_SESSION['flash_error'] = "Invalid CRN provided.";
-    header("Location: register.php?semester=" . (int)$post_semester);
+    header("Location: " . $fallbackRedirect);
     exit;
 }
-
-// Database Connection
-require_once '../db_connect.php';
-require_once __DIR__ . '/../includes/schedule_helpers.php';
-require_once __DIR__ . '/../includes/student_helpers.php';
 
 // -----------------------------------------------------------------------------
 // Step 1: Target Course & Section Retrieval
@@ -56,7 +56,7 @@ $secStmt->close();
 
 if (!$target_section) {
     $_SESSION['flash_error'] = "Course section not found.";
-    header("Location: register.php?semester=" . (int)$post_semester);
+    header("Location: " . $fallbackRedirect);
     exit;
 }
 

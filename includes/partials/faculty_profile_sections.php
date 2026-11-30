@@ -41,7 +41,7 @@
                     <p class="small mb-0">No student enrollment records found for section CRN <?= (int)$rosterSection['CRN'] ?>.</p>
                 </div>
             <?php else:
-                $isPastRoster = ((int)($rosterSection['Semester_ID'] ?? 202608) < 202608) || (($rosterSection['Status'] ?? '') === 'Past');
+                $isPastRoster = isPastSemester($rosterSection) || (($rosterSection['Status'] ?? '') === 'Past');
             ?>
                 <div class="table-responsive">
                     <table class="table table-hover table-striped mb-0 align-middle">
@@ -113,9 +113,13 @@
 <!-- Teaching Schedule Card -->
 <?php
 $displaySections = $teachingSections;
+$todayDate = date('Y-m-d');
 if (!$canViewPrivate) {
     // Directory view: only show current & upcoming course offerings
-    $displaySections = array_filter($teachingSections, fn($s) => (int)$s['Semester_ID'] >= 202608);
+    $displaySections = array_filter(
+        $teachingSections,
+        fn($s) => (empty($s['End_Date']) || $s['End_Date'] >= $todayDate) && (($s['Status'] ?? 'Active') !== 'Past')
+    );
 }
 ?>
 <div class="card shadow-sm border-0 mb-4">
@@ -159,7 +163,7 @@ if (!$canViewPrivate) {
                         <?php foreach ($displaySections as $ts):
                             $tsCrn = (int)$ts['CRN'];
                             $tsSemId = (int)$ts['Semester_ID'];
-                            $isPast = ($tsSemId < 202608);
+                            $isPast = isPastSemester($ts) || (($ts['Status'] ?? '') === 'Past');
                             $enr = (int)($ts['Enrolled_Count'] ?? 0);
                             $seats = (int)($ts['Available_seats'] ?? 0);
                             $allowed = $enr + $seats;

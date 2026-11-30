@@ -55,20 +55,35 @@ try {
         $offices = $officeStmt->get_result()->fetch_all(MYSQLI_ASSOC);
         $officeStmt->close();
 
-        // Build per-department roster map so Chair selection is strictly limited to that department's roster.
+        // Build per-department roster map so Chair selection is strictly limited to eligible Full-Time roster faculty.
         $rosterMapStmt = $conn->prepare("
-            SELECT dr.Department_ID, f.Faculty_ID, u.User_FName, u.User_LName
+            SELECT dr.Department_ID, f.Faculty_ID, f.Faculty_Type, ftf.Faculty_ID AS FT_ID,
+                   u.User_FName, u.User_LName,
+                   other_d.Department_Name AS Other_Chair_Dept
             FROM DEPARTMENT_ROSTER dr
             JOIN FACULTY f ON dr.Faculty_ID = f.Faculty_ID
+            LEFT JOIN FULL_TIME_FACULTY ftf ON f.Faculty_ID = ftf.Faculty_ID
             JOIN `USER` u ON f.Faculty_ID = u.User_ID
+            LEFT JOIN DEPARTMENT other_d
+                ON other_d.Chair_ID = f.Faculty_ID AND other_d.Department_ID <> dr.Department_ID
             ORDER BY u.User_LName ASC, u.User_FName ASC
         ");
         $rosterMapStmt->execute();
         $deptRosterMap = [];
         foreach ($rosterMapStmt->get_result()->fetch_all(MYSQLI_ASSOC) as $rRow) {
+            $isFT = (strcasecmp((string)$rRow['Faculty_Type'], 'Full-Time') === 0 && $rRow['FT_ID'] !== null);
+            $otherDept = $rRow['Other_Chair_Dept'] ?? null;
+            $eligible = ($isFT && empty($otherDept));
+            $label = $rRow['User_FName'] . ' ' . $rRow['User_LName'];
+            if (!$isFT) {
+                $label .= ' (Part-Time - Ineligible)';
+            } elseif (!empty($otherDept)) {
+                $label .= ' (Chair of ' . $otherDept . ' - Ineligible)';
+            }
             $deptRosterMap[(int)$rRow['Department_ID']][] = [
-                'id'   => (int)$rRow['Faculty_ID'],
-                'name' => $rRow['User_FName'] . ' ' . $rRow['User_LName'],
+                'id'       => (int)$rRow['Faculty_ID'],
+                'name'     => $label,
+                'eligible' => $eligible,
             ];
         }
         $rosterMapStmt->close();
@@ -272,11 +287,12 @@ try {
                     const opt = document.createElement('option');
                     opt.value = String(member.id);
                     opt.textContent = member.name;
+                    opt.disabled = !member.eligible;
                     chairSelect.appendChild(opt);
                 });
                 chairSelect.value = (selectedChairId && selectedChairId !== '0') ? String(selectedChairId) : '';
                 chairHelp.textContent = roster.length
-                    ? 'Only faculty on this department\u2019s roster are listed. Manage the roster on the department details page.'
+                    ? 'Only Full-Time faculty on this department\u2019s roster who do not chair another department are eligible.'
                     : 'No faculty are on this department\u2019s roster yet. Open the department details page to assign faculty first.';
             }
 

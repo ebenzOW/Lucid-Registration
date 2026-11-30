@@ -77,14 +77,19 @@ if ($departmentId === false || $departmentId === null) {
             $rosterStmt = $conn->prepare("
                 SELECT dr.Faculty_ID, dr.Date_of_Assignment, dr.Percent_Time,
                        f.Faculty_Type, f.Rank, f.Specialty,
+                       ftf.Faculty_ID AS FT_ID,
                        u.User_FName, u.User_LName, l.User_Email,
-                       dm.Role AS Manager_Role
+                       dm.Role AS Manager_Role,
+                       other_d.Department_Name AS Other_Chair_Dept
                 FROM DEPARTMENT_ROSTER dr
                 JOIN FACULTY f ON dr.Faculty_ID = f.Faculty_ID
+                LEFT JOIN FULL_TIME_FACULTY ftf ON f.Faculty_ID = ftf.Faculty_ID
                 JOIN `USER` u ON f.Faculty_ID = u.User_ID
                 LEFT JOIN LOGIN l ON u.User_ID = l.User_ID
                 LEFT JOIN DEPARTMENT_MANAGERS dm
                     ON dm.Department_ID = dr.Department_ID AND dm.Faculty_ID = dr.Faculty_ID
+                LEFT JOIN DEPARTMENT other_d
+                    ON other_d.Chair_ID = f.Faculty_ID AND other_d.Department_ID <> dr.Department_ID
                 WHERE dr.Department_ID = ?
                 ORDER BY u.User_LName ASC, u.User_FName ASC
             ");
@@ -93,7 +98,7 @@ if ($departmentId === false || $departmentId === null) {
             $rosterMembers = $rosterStmt->get_result()->fetch_all(MYSQLI_ASSOC);
             $rosterStmt->close();
 
-            // Fetch other Department Positions (DEPARTMENT_MANAGERS).
+            // Fetch other Department Positions (DEPARTMENT_MANAGERS, excluding synced Chair role).
             $mgrStmt = $conn->prepare("
                 SELECT dm.Faculty_ID, dm.Role, f.Rank, f.Faculty_Type,
                        u.User_FName, u.User_LName
@@ -101,6 +106,7 @@ if ($departmentId === false || $departmentId === null) {
                 JOIN FACULTY f ON dm.Faculty_ID = f.Faculty_ID
                 JOIN `USER` u ON f.Faculty_ID = u.User_ID
                 WHERE dm.Department_ID = ?
+                  AND LOWER(dm.Role) NOT IN ('chair', 'department chair')
                 ORDER BY dm.Role ASC, u.User_LName ASC
             ");
             $mgrStmt->bind_param('i', $departmentId);
@@ -124,7 +130,8 @@ if ($departmentId === false || $departmentId === null) {
                 // Faculty NOT yet assigned to this department (for the Department Roster assignment card).
                 $availStmt = $conn->prepare("
                     SELECT f.Faculty_ID, f.Faculty_Type, f.Rank, u.User_FName, u.User_LName,
-                           (SELECT COUNT(*) FROM DEPARTMENT_ROSTER dr2 WHERE dr2.Faculty_ID = f.Faculty_ID) AS Current_Dept_Count
+                           (SELECT COUNT(*) FROM DEPARTMENT_ROSTER dr2 WHERE dr2.Faculty_ID = f.Faculty_ID) AS Current_Dept_Count,
+                           (SELECT COALESCE(SUM(dr3.Percent_Time), 0) FROM DEPARTMENT_ROSTER dr3 WHERE dr3.Faculty_ID = f.Faculty_ID) AS Current_Total_Percent
                     FROM FACULTY f
                     JOIN `USER` u ON f.Faculty_ID = u.User_ID
                     WHERE f.Faculty_ID NOT IN (
@@ -232,11 +239,18 @@ if ($departmentId === false || $departmentId === null) {
                                                 $isPT = (stripos((string)$af['Faculty_Type'], 'Part') !== false);
                                                 $cap = $isPT ? 1 : 3;
                                                 $cnt = (int)$af['Current_Dept_Count'];
+                                                $totalPct = (float)$af['Current_Total_Percent'];
+                                                $remainingPct = max(0.0, round(100.0 - $totalPct, 2));
                                                 $atCap = ($cnt >= $cap);
+                                                $atPctCap = ($remainingPct <= 0);
+                                                $isOptDisabled = ($atCap || $atPctCap);
+                                                $capNote = $atCap ? ' - At Cap' : ($atPctCap ? ' - 0% Remaining' : '');
                                             ?>
-                                                <option value="<?= (int)$af['Faculty_ID'] ?>" <?= $atCap ? 'disabled' : '' ?>>
+                                                <option value="<?= (int)$af['Faculty_ID'] ?>"
+                                                        data-remaining-pct="<?= escapeHtml((string)$remainingPct) ?>"
+                                                        <?= $isOptDisabled ? 'disabled' : '' ?>>
                                                     <?= escapeHtml($af['User_LName'] . ', ' . $af['User_FName']) ?>
-                                                    (<?= escapeHtml($af['Faculty_Type']) ?>, <?= $cnt ?>/<?= $cap ?> depts<?= $atCap ? ' - At Cap' : '' ?>)
+                                                    (<?= escapeHtml($af['Faculty_Type']) ?>, <?= $cnt ?>/<?= $cap ?> depts, <?= $remainingPct ?>% remaining<?= $capNote ?>)
                                                 </option>
                                             <?php endforeach; ?>
                                         </select>
@@ -276,8 +290,9 @@ if ($departmentId === false || $departmentId === null) {
                                         <tbody>
                                             <?php foreach ($rosterMembers as $member):
                                                 $isChair = ((int)($department['Chair_ID'] ?? 0) === (int)$member['Faculty_ID']);
-                                                $hasRole = !empty($member['Manager_Role']);
-                                                $lockedRemoval = ($isChair || $hasRole);
+                                                $mgrRoleStr = trim((string)($member['Manager_Role'] ?? ''));
+                                                $hasNonChairRole = ($mgrRoleStr !== '' && !in_array(strtolower($mgrRoleStr), ['chair', 'department chair'], true));
+                                                $lockedRemoval = ($isChair || $mgrRoleStr !== '');
                                             ?>
                                                 <tr>
                                                     <td>
@@ -295,10 +310,10 @@ if ($departmentId === false || $departmentId === null) {
                                                         <?php if ($isChair): ?>
                                                             <span class="badge bg-primary">Department Chair</span>
                                                         <?php endif; ?>
-                                                        <?php if ($hasRole): ?>
-                                                            <span class="badge bg-info text-dark"><?= escapeHtml($member['Manager_Role']) ?></span>
+                                                        <?php if ($hasNonChairRole): ?>
+                                                            <span class="badge bg-info text-dark"><?= escapeHtml($mgrRoleStr) ?></span>
                                                         <?php endif; ?>
-                                                        <?php if (!$isChair && !$hasRole): ?>
+                                                        <?php if (!$isChair && !$hasNonChairRole): ?>
                                                             <span class="small text-muted">Faculty Member</span>
                                                         <?php endif; ?>
                                                     </td>
@@ -389,9 +404,11 @@ if ($departmentId === false || $departmentId === null) {
                                     <div class="mb-2">
                                         <select name="faculty_id" class="form-select form-select-sm" required <?= empty($rosterMembers) ? 'disabled' : '' ?>>
                                             <option value="">-- Select Department Faculty --</option>
-                                            <?php foreach ($rosterMembers as $rm): ?>
-                                                <option value="<?= (int)$rm['Faculty_ID'] ?>">
-                                                    <?= escapeHtml($rm['User_FName'] . ' ' . $rm['User_LName']) ?>
+                                            <?php foreach ($rosterMembers as $rm):
+                                                $isCurrentDeptChair = ((int)($department['Chair_ID'] ?? 0) === (int)$rm['Faculty_ID']);
+                                            ?>
+                                                <option value="<?= (int)$rm['Faculty_ID'] ?>" <?= $isCurrentDeptChair ? 'disabled' : '' ?>>
+                                                    <?= escapeHtml($rm['User_FName'] . ' ' . $rm['User_LName']) ?><?= $isCurrentDeptChair ? ' (Current Chair)' : '' ?>
                                                 </option>
                                             <?php endforeach; ?>
                                         </select>
@@ -515,17 +532,28 @@ if ($departmentId === false || $departmentId === null) {
                                     </select>
                                 </div>
                                 <div class="col-md-6">
-                                    <label for="edit-department-chair" class="form-label">Department Chair (roster members only)</label>
+                                    <label for="edit-department-chair" class="form-label">Department Chair (Full-Time roster members only)</label>
                                     <select id="edit-department-chair" name="chair_id" class="form-select">
                                         <option value="">No chair assigned</option>
-                                        <?php foreach ($rosterMembers as $chair): ?>
+                                        <?php foreach ($rosterMembers as $chair):
+                                            $isFT = (strcasecmp((string)$chair['Faculty_Type'], 'Full-Time') === 0 && $chair['FT_ID'] !== null);
+                                            $otherChairDept = $chair['Other_Chair_Dept'] ?? null;
+                                            $isEligibleChair = ($isFT && empty($otherChairDept));
+                                            $chairLabel = $chair['User_FName'] . ' ' . $chair['User_LName'];
+                                            if (!$isFT) {
+                                                $chairLabel .= ' (Part-Time - Ineligible)';
+                                            } elseif (!empty($otherChairDept)) {
+                                                $chairLabel .= ' (Chair of ' . $otherChairDept . ' - Ineligible)';
+                                            }
+                                        ?>
                                             <option value="<?= (int)$chair['Faculty_ID'] ?>"
-                                                    <?= (int)($department['Chair_ID'] ?? 0) === (int)$chair['Faculty_ID'] ? 'selected' : '' ?>>
-                                                <?= escapeHtml($chair['User_FName'] . ' ' . $chair['User_LName']) ?>
+                                                    <?= (int)($department['Chair_ID'] ?? 0) === (int)$chair['Faculty_ID'] ? 'selected' : '' ?>
+                                                    <?= !$isEligibleChair ? 'disabled' : '' ?>>
+                                                <?= escapeHtml($chairLabel) ?>
                                             </option>
                                         <?php endforeach; ?>
                                     </select>
-                                    <div class="form-text">Only faculty on this department's roster can be appointed as Chair.</div>
+                                    <div class="form-text">Only Full-Time faculty on this department's roster who are not chairing another department may be appointed as Chair.</div>
                                 </div>
                             </div>
                         </div>
@@ -567,5 +595,22 @@ if ($departmentId === false || $departmentId === null) {
         <div class="container text-center text-muted small">&copy; <?= date('Y') ?> Lucid University. All rights reserved.</div>
     </footer>
     <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js"></script>
+    <?php if ($canWrite): ?>
+        <script>
+        document.addEventListener('DOMContentLoaded', function () {
+            const facultySelect = document.getElementById('assign-faculty-id');
+            const percentInput = document.getElementById('assign-percent-time');
+            if (facultySelect && percentInput) {
+                facultySelect.addEventListener('change', function () {
+                    const selectedOpt = facultySelect.options[facultySelect.selectedIndex];
+                    const rawRem = selectedOpt ? parseFloat(selectedOpt.getAttribute('data-remaining-pct') || '100') : 100;
+                    const maxAllowed = isNaN(rawRem) ? 100 : Math.min(100, Math.max(0, rawRem));
+                    percentInput.max = String(maxAllowed);
+                    percentInput.value = String(maxAllowed);
+                });
+            }
+        });
+        </script>
+    <?php endif; ?>
 </body>
 </html>
