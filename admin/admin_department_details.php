@@ -103,7 +103,7 @@ if ($departmentId === false || $departmentId === null) {
     
 </head>
 <body class="bg-light d-flex flex-column min-vh-100">
-   // Why: Passing 'manage_departments.php' keeps the "Departments" nav tab active while viewing an individual department detail page.
+   <!-- Why: Passing 'manage_departments.php' keeps the "Departments" nav tab active while viewing an individual department detail page.-->
     <?= renderAdminNavbar($conn, $admin_id, 'manage_departments.php') ?>
 
     <main class="container-fluid px-lg-5 mb-5 flex-grow-1">
