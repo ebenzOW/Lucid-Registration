@@ -45,6 +45,7 @@ $is_reg_open   = $semInfo ? (bool)$semInfo['is_reg_open'] : false;
 // 4. Extract Search Filter Inputs (credits defaults to 4)
 $filterCrn        = isset($_GET['crn']) ? filter_var($_GET['crn'], FILTER_VALIDATE_INT) : null;
 $filterDept       = isset($_GET['dept']) ? filter_var($_GET['dept'], FILTER_VALIDATE_INT) : null;
+$filterCourseType = isset($_GET['course_type']) && in_array($_GET['course_type'], ['Undergraduate', 'Graduate'], true) ? $_GET['course_type'] : '';
 $filterSearch     = isset($_GET['search']) ? trim($_GET['search']) : '';
 $filterSection    = (isset($_GET['section']) && trim($_GET['section']) !== '') ? trim($_GET['section']) : null;
 $filterTimeSlot   = isset($_GET['time_slot_id']) ? filter_var($_GET['time_slot_id'], FILTER_VALIDATE_INT) : null;
@@ -57,6 +58,7 @@ $searchFilters = [
     'semester_id'  => $selected_sem_id,
     'crn'          => $filterCrn,
     'dept'         => $filterDept,
+    'course_type'  => $filterCourseType,
     'search'       => $filterSearch,
     'section'      => $filterSection,
     'time_slot_id' => $filterTimeSlot,
@@ -76,7 +78,7 @@ $enrolledCrns = $mySchedule['crns'];
 $enrolledCourseIds = $mySchedule['course_ids'];
 
 // Check if any filters are active (beyond semester selection)
-$hasActiveFilters = ($filterCrn || $filterDept || $filterSearch !== '' || $filterSection !== null ||
+$hasActiveFilters = ($filterCrn || $filterDept || $filterCourseType !== '' || $filterSearch !== '' || $filterSection !== null ||
                      $filterTimeSlot || $filterInstructor !== '' || $filterRoom !== '' ||
                      ($filterCredits !== '' && $filterCredits != 4) || $filterOpenOnly);
 ?>
@@ -146,9 +148,17 @@ $hasActiveFilters = ($filterCrn || $filterDept || $filterSearch !== '' || $filte
                                 <?php endforeach; ?>
                             </select>
                         </div>
-                        <div class="col-md-4">
-                            <label for="filter-search" class="form-label small fw-bold">Course ID or Keyword</label>
-                            <input type="text" name="search" id="filter-search" class="form-control form-control-sm" placeholder="e.g. CS101, Operating Systems, Calculus" value="<?= htmlspecialchars($filterSearch, ENT_QUOTES, 'UTF-8') ?>">
+                        <div class="col-md-2">
+                            <label for="filter-course-type" class="form-label small fw-bold">Course Level</label>
+                            <select name="course_type" id="filter-course-type" class="form-select form-select-sm">
+                                <option value="" <?= $filterCourseType === '' ? 'selected' : '' ?>>All Levels</option>
+                                <option value="Undergraduate" <?= $filterCourseType === 'Undergraduate' ? 'selected' : '' ?>>Undergraduate</option>
+                                <option value="Graduate" <?= $filterCourseType === 'Graduate' ? 'selected' : '' ?>>Graduate</option>
+                            </select>
+                        </div>
+                        <div class="col-md-2">
+                            <label for="filter-search" class="form-label small fw-bold">Course ID / Keyword</label>
+                            <input type="text" name="search" id="filter-search" class="form-control form-control-sm" placeholder="e.g. CS101, Calculus" value="<?= htmlspecialchars($filterSearch, ENT_QUOTES, 'UTF-8') ?>">
                         </div>
                         <div class="col-md-2">
                             <label for="filter-crn" class="form-label small fw-bold">CRN</label>
