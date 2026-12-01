@@ -3,6 +3,8 @@
  * Lucid University - Student Academic & Degree Helpers
  */
 
+require_once __DIR__ . '/schedule_helpers.php';
+
 /**
  * Grade to grade point conversion map.
  */
@@ -895,9 +897,12 @@ function getDegreeAuditData(mysqli $conn, int $student_id): array {
  * Fetch attendance records for a student across all enrolled sections in a semester.
  * Returns an array of course attendance blocks with summary totals and chronological history.
  */
-function getStudentAttendanceRecords(mysqli $conn, int $student_id, int $semester_id = 202608): array {
+function getStudentAttendanceRecords(mysqli $conn, int $student_id, ?int $semester_id = null): array {
     $student_id = (int)$student_id;
-    $semester_id = (int)$semester_id;
+    $semester_id = $semester_id !== null ? (int)$semester_id : (getCurrentSemesterId($conn) ?? 0);
+    if ($semester_id <= 0) {
+        return [];
+    }
 
     $stmt = $conn->prepare("
         SELECT cs.CRN, cs.Course_ID, c.Course_Name, cs.Section_Number,

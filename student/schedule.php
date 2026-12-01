@@ -3,9 +3,7 @@
  * Lucid University Course Registration System
  * Student Personal Schedule Portal
  *
- * View personal class schedule supporting:
- * - Current Semester: Fall 2026 (202608)
- * - Next Semester: Spring 2027 (202701)
+ * View personal class schedule supporting dynamic Current and Next semesters.
  */
 
 require_once 'student_guard.php';
@@ -28,17 +26,27 @@ $department_name   = $profile['Department_Name'] ?? 'General Academics';
 $primary_major     = $profile['primary_major']['Major_Name'] ?? 'Undeclared';
 $minor_name        = $profile['minor']['Minor_Name'] ?? 'None';
 
-// 2. Determine Selected Semester (Default: Fall 2026 = 202608)
+// 2. Resolve Active Current & Upcoming Semesters
+$activeTerms   = getActiveSemesters($conn, true);
+$currentSemId  = $activeTerms['current_id'];
+$upcomingSemId = $activeTerms['upcoming_id'];
+$upcomingSem   = $activeTerms['upcoming'];
+$currentLabel  = $activeTerms['current_label'];
+$upcomingLabel = $activeTerms['upcoming_label'];
+
 $selected_sem_id = isset($_GET['semester']) ? filter_var($_GET['semester'], FILTER_VALIDATE_INT) : null;
 if (!$selected_sem_id) {
-    $selected_sem_id = 202608; // Default to Current Active Semester
+    $selected_sem_id = $currentSemId ?? $upcomingSemId ?? 0;
 }
 
 // Fetch semester metadata
-$semInfo = getSemesterInfo($conn, $selected_sem_id);
-$semester_name = $semInfo ? ($semInfo['Semester_Name'] . ' ' . $semInfo['Semester_Year']) : ($selected_sem_id === 202701 ? 'Spring 2027' : 'Fall 2026');
-$is_current_term = ($selected_sem_id === 202608);
-$is_next_term    = ($selected_sem_id === 202701);
+$semInfo = $selected_sem_id ? getSemesterInfo($conn, $selected_sem_id) : null;
+$semester_name = $semInfo
+    ? ($semInfo['Semester_Name'] . ' ' . $semInfo['Semester_Year'])
+    : (($selected_sem_id === $upcomingSemId) ? $upcomingLabel : (($selected_sem_id === $currentSemId) ? $currentLabel : ('Term ' . $selected_sem_id)));
+$is_current_term = ($currentSemId !== null && $selected_sem_id === $currentSemId);
+$is_next_term    = ($upcomingSemId !== null && $selected_sem_id === $upcomingSemId);
+$is_past_sem     = isPastSemester($semInfo);
 $is_reg_open     = $semInfo ? (bool)$semInfo['is_reg_open'] : false;
 $is_drop_open    = $semInfo ? (bool)($semInfo['is_drop_open'] ?? false) : false;
 
@@ -73,11 +81,11 @@ $course_count    = count($enrolledCourses);
                 </div>
             </div>
             <div class="d-flex gap-2">
-                <a href="master_schedule.php?semester=<?= $selected_sem_id ?>" class="btn btn-outline-secondary btn-sm">
+                <a href="master_schedule.php?semester=<?= (int)$selected_sem_id ?>" class="btn btn-outline-secondary btn-sm">
                     Browse Master Schedule
                 </a>
-                <?php if ($is_next_term || $is_reg_open || $is_drop_open || $selected_sem_id >= 202608): ?>
-                    <a href="register.php?semester=<?= $selected_sem_id ?>" class="btn btn-primary btn-sm">
+                <?php if (!$is_past_sem || $is_reg_open || $is_drop_open): ?>
+                    <a href="register.php?semester=<?= (int)$selected_sem_id ?>" class="btn btn-primary btn-sm">
                         Manage / Add-Drop Classes
                     </a>
                 <?php endif; ?>
@@ -88,22 +96,26 @@ $course_count    = count($enrolledCourses);
         <div class="card shadow-sm mb-4">
             <div class="card-body p-2 bg-white">
                 <ul class="nav nav-pills nav-fill">
-                    <li class="nav-item">
-                        <a class="nav-link <?= $is_current_term ? 'active' : '' ?>" href="schedule.php?semester=202608">
-                            <strong>Fall 2026</strong> &mdash; Current Semester
-                            <?php if ($is_current_term): ?>
-                                <span class="badge text-bg-light ms-1">Active</span>
-                            <?php endif; ?>
-                        </a>
-                    </li>
-                    <li class="nav-item">
-                        <a class="nav-link <?= $is_next_term ? 'active' : '' ?>" href="schedule.php?semester=202701">
-                            <strong>Spring 2027</strong> &mdash; Next Semester
-                            <?php if ($is_next_term): ?>
-                                <span class="badge text-bg-light ms-1">Registration Open</span>
-                            <?php endif; ?>
-                        </a>
-                    </li>
+                    <?php if ($currentSemId): ?>
+                        <li class="nav-item">
+                            <a class="nav-link <?= $is_current_term ? 'active' : '' ?>" href="schedule.php?semester=<?= (int)$currentSemId ?>">
+                                <strong><?= escapeHtml($currentLabel) ?></strong> &mdash; Current Semester
+                                <?php if ($is_current_term): ?>
+                                    <span class="badge text-bg-light ms-1">Active</span>
+                                <?php endif; ?>
+                            </a>
+                        </li>
+                    <?php endif; ?>
+                    <?php if ($upcomingSemId): ?>
+                        <li class="nav-item">
+                            <a class="nav-link <?= $is_next_term ? 'active' : '' ?>" href="schedule.php?semester=<?= (int)$upcomingSemId ?>">
+                                <strong><?= escapeHtml($upcomingLabel) ?></strong> &mdash; Next Semester
+                                <?php if (!empty($upcomingSem['is_reg_open'])): ?>
+                                    <span class="badge <?= $is_next_term ? 'text-bg-light' : 'bg-success' ?> ms-1">Registration Open</span>
+                                <?php endif; ?>
+                            </a>
+                        </li>
+                    <?php endif; ?>
                 </ul>
             </div>
         </div>
@@ -118,7 +130,7 @@ $course_count    = count($enrolledCourses);
                     <?php if ($is_current_term): ?>
                         <span class="badge bg-success">Current Semester (In Progress)</span>
                     <?php elseif ($is_next_term): ?>
-                        <span class="badge bg-info text-dark">Upcoming Term (Spring 2027)</span>
+                        <span class="badge bg-info text-dark">Upcoming Term (<?= escapeHtml($semester_name) ?>)</span>
                     <?php else: ?>
                         <span class="badge bg-secondary">Term ID: <?= (int)$selected_sem_id ?></span>
                     <?php endif; ?>
@@ -172,11 +184,11 @@ $course_count    = count($enrolledCourses);
                         <h5 class="fw-bold text-secondary">No Classes Scheduled</h5>
                         <p class="mb-3">You are not currently registered for any classes in <?= htmlspecialchars($semester_name, ENT_QUOTES, 'UTF-8') ?>.</p>
                         <?php if ($is_next_term): ?>
-                            <a href="register.php?semester=202701" class="btn btn-primary btn-sm">
-                                Register for Spring 2027 Classes
+                            <a href="register.php?semester=<?= (int)$selected_sem_id ?>" class="btn btn-primary btn-sm">
+                                Register for <?= escapeHtml($semester_name) ?> Classes
                             </a>
                         <?php else: ?>
-                            <a href="master_schedule.php?semester=<?= $selected_sem_id ?>" class="btn btn-outline-secondary btn-sm">
+                            <a href="master_schedule.php?semester=<?= (int)$selected_sem_id ?>" class="btn btn-outline-secondary btn-sm">
                                 View Master Schedule
                             </a>
                         <?php endif; ?>
@@ -216,7 +228,7 @@ $course_count    = count($enrolledCourses);
                                         <td class="text-center">
                                             <?php if (!empty($sec['Grade'])): ?>
                                                 <span class="badge text-bg-success"><?= htmlspecialchars($sec['Grade'], ENT_QUOTES, 'UTF-8') ?></span>
-                                            <?php elseif ($selected_sem_id === 202701): ?>
+                                            <?php elseif ($is_next_term || (!$is_current_term && !$is_past_sem)): ?>
                                                 <span class="badge text-bg-secondary">Registered</span>
                                             <?php else: ?>
                                                 <span class="badge text-bg-primary">In Progress</span>
@@ -236,10 +248,10 @@ $course_count    = count($enrolledCourses);
                     </div>
                 <?php endif; ?>
             </div>
-            <?php if (!empty($enrolledCourses) && ($is_next_term || $is_reg_open || $is_drop_open || $selected_sem_id >= 202608)): ?>
+            <?php if (!empty($enrolledCourses) && (!$is_past_sem || $is_reg_open || $is_drop_open)): ?>
                 <div class="card-footer bg-white d-flex justify-content-between align-items-center py-3">
                     <span class="text-muted small">Need to make adjustments to your upcoming schedule?</span>
-                    <a href="register.php?semester=<?= $selected_sem_id ?>" class="btn btn-outline-primary btn-sm">
+                    <a href="register.php?semester=<?= (int)$selected_sem_id ?>" class="btn btn-outline-primary btn-sm">
                         Add / Drop <?= htmlspecialchars($semester_name, ENT_QUOTES, 'UTF-8') ?> Classes
                     </a>
                 </div>

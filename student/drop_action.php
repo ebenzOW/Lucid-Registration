@@ -2,21 +2,23 @@
 require_once 'student_guard.php';
 $student_id = (int)$userID;
 
-$post_semester = filter_var($_POST['semester'] ?? null, FILTER_VALIDATE_INT) ?: 202608;
+require_once '../db_connect.php';
+require_once __DIR__ . '/../includes/schedule_helpers.php';
+
+$post_semester = filter_var($_POST['semester'] ?? null, FILTER_VALIDATE_INT) ?: (getCurrentSemesterId($conn) ?? 0);
+$fallbackRedirect = $post_semester > 0 ? ("register.php?semester=" . (int)$post_semester) : "register.php";
 
 if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
-    header("Location: register.php?semester=" . (int)$post_semester);
+    header("Location: " . $fallbackRedirect);
     exit;
 }
 
 $crn = filter_var($_POST['crn'] ?? null, FILTER_VALIDATE_INT);
 if (!$crn || $crn <= 0) {
     $_SESSION['flash_error'] = "Invalid CRN provided.";
-    header("Location: register.php?semester=" . (int)$post_semester);
+    header("Location: " . $fallbackRedirect);
     exit;
 }
-
-require_once '../db_connect.php';
 
 $semester_id = $post_semester;
 $inTransaction = false;
@@ -88,5 +90,5 @@ try {
 }
 
 $redirect_semester = $semester_id ?: $post_semester;
-header("Location: register.php?semester=" . (int)$redirect_semester);
+header("Location: " . ($redirect_semester > 0 ? ("register.php?semester=" . (int)$redirect_semester) : "register.php"));
 exit;

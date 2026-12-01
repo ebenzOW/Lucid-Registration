@@ -12,6 +12,7 @@ require_once 'admin_guard.php';
 require_once '../db_connect.php';
 require_once __DIR__ . '/../includes/auth_helpers.php';
 require_once __DIR__ . '/../includes/faculty_helpers.php';
+require_once __DIR__ . '/../includes/schedule_helpers.php';
 require_once __DIR__ . '/../includes/audit_helpers.php';
 
 $admin_id = (int)$userID;
@@ -43,10 +44,11 @@ try {
     $secStmt = $conn->prepare("
         SELECT cs.CRN, cs.Course_ID, cs.Section_Number, cs.Semester_ID, cs.Faculty_ID,
                cs.Room_ID, cs.Time_Slot_ID, cs.Available_seats, cs.Status,
-               c.Department_ID,
+               c.Department_ID, s.Start_Date, s.End_Date,
                (SELECT COUNT(*) FROM ENROLLMENT WHERE CRN = cs.CRN) AS Enrolled_Count
         FROM COURSE_SECTIONS cs
         JOIN COURSES c ON cs.Course_ID = c.Course_ID
+        JOIN SEMESTER s ON cs.Semester_ID = s.Semester_ID
         WHERE cs.CRN = ?
         FOR UPDATE
     ");
@@ -59,10 +61,12 @@ try {
         throw new Exception("Course section CRN {$crn} does not exist.");
     }
 
-    $semId = (int)$sec['Semester_ID'];
-    $isPast = ($semId < 202608 || ($sec['Status'] ?? '') === 'Past');
-    $isCurrent = ($semId === 202608 && !$isPast);
-    $isFuture = ($semId > 202608);
+    $activeTerms  = getActiveSemesters($conn, true);
+    $currentSemId = $activeTerms['current_id'];
+    $semId        = (int)$sec['Semester_ID'];
+    $isPast       = isPastSemester($sec) || (($sec['Status'] ?? '') === 'Past');
+    $isCurrent    = (!$isPast && classifySemester($sec, $currentSemId) === 'Current');
+    $isFuture     = (!$isPast && !$isCurrent);
     $enrolledCount = (int)$sec['Enrolled_Count'];
     $deptId = (int)$sec['Department_ID'];
 
