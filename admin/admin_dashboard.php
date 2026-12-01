@@ -70,7 +70,7 @@ $advStmt->close();
                         <p class="text-secondary small flex-grow-1">
                             Provision new student, faculty, and administrator accounts with profile data, system credentials, and department assignments.
                         </p>
-                        <a href="create_user.php" class="btn btn-primary btn-sm mt-2">
+                        <a href="create_user.php" class="btn btn-outline-primary btn-sm mt-2">
                             Create User &rarr;
                         </a>
                     </div>
@@ -83,7 +83,7 @@ $advStmt->close();
                         <p class="text-secondary small flex-grow-1">
                             Browse, inspect, and review all active registered university accounts, personal contact details, and role classifications.
                         </p>
-                        <a href="view_users.php" class="btn btn-outline-secondary btn-sm mt-2">
+                        <a href="view_users.php" class="btn btn-outline-primary btn-sm mt-2">
                             View Directory &rarr;
                         </a>
                     </div>
@@ -146,7 +146,7 @@ $advStmt->close();
                         <p class="text-secondary small flex-grow-1">
                             Create, update, filter, and inspect curriculum course offerings, credit values, departments, and prerequisite rule dependencies.
                         </p>
-                        <a href="manage_courses.php" class="btn btn-info btn-sm mt-2 text-dark fw-semibold">
+                        <a href="manage_courses.php" class="btn btn-outline-primary btn-sm mt-2">
                             Manage Courses &rarr;
                         </a>
                     </div>
@@ -159,7 +159,7 @@ $advStmt->close();
                         <p class="text-secondary small flex-grow-1">
                             Inspect active account holds, apply registration restrictions, and resolve student financial, academic, or disciplinary holds.
                         </p>
-                        <a href="manage_holds.php" class="btn btn-warning btn-sm mt-2 text-dark fw-semibold">
+                        <a href="manage_holds.php" class="btn btn-outline-primary btn-sm mt-2">
                             Manage Holds &rarr;
                         </a>
                     </div>

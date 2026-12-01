@@ -115,6 +115,25 @@ $upcomingOpenSections = [];
 if ($target_type === 'Student') {
     $studentData = getStudentProfileDetails($conn, $target_id);
 
+    // Retrieve every faculty advisor assigned to this student (not just the first).
+    // LOGIN contains the faculty member's university email address.
+    $advStmt = $conn->prepare("
+        SELECT f.Faculty_ID, u.User_FName, u.User_LName, l.User_Email
+        FROM ADVISOR_STUDENT a
+        JOIN FACULTY f ON a.Faculty_ID = f.Faculty_ID
+        JOIN `USER` u ON f.Faculty_ID = u.User_ID
+        LEFT JOIN LOGIN l ON u.User_ID = l.User_ID
+        WHERE a.Student_ID = ?
+        ORDER BY u.User_LName ASC, u.User_FName ASC, f.Faculty_ID ASC
+    ");
+    $advStmt->bind_param('i', $target_id);
+    $advStmt->execute();
+    $assignedAdvisors = $advStmt->get_result()->fetch_all(MYSQLI_ASSOC);
+    $advStmt->close();
+    if (is_array($studentData)) {
+        $studentData['advisors'] = $assignedAdvisors;
+    }
+
     if ($viewer_type === 'Admin') {
         $studentHolds = $studentData['holds'] ?? getStudentHolds($conn, $target_id);
         if (in_array($adminView, ['enrollment', 'grades'], true)) {

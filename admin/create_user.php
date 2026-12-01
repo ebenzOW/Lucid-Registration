@@ -197,9 +197,18 @@ $advStmt->close();
                     <div id="section_Admin" class="subtype-section mb-4 p-3 border rounded bg-light" style="display: none;">
                         <h5 class="fw-bold text-dark border-bottom pb-2 mb-3">Administrator Details</h5>
                         <div class="row g-3">
-                            <div class="col-md-4">
-                                <label for="security_level" class="form-label small fw-bold">Security Level <span class="text-danger">*</span></label>
-                                <input type="number" name="security_level" id="security_level" class="form-control" min="1" max="10" placeholder="1-10">
+                            <div class="col-md-6">
+                                <fieldset>
+                                    <legend class="form-label small fw-bold mb-2">Security Level <span class="text-danger">*</span></legend>
+                                    <div class="form-check mb-2">
+                                        <input class="form-check-input" type="radio" name="security_level" id="security_level" value="1">
+                                        <label class="form-check-label" for="security_level">Level 1 &mdash; Read-Only Access</label>
+                                    </div>
+                                    <div class="form-check">
+                                        <input class="form-check-input" type="radio" name="security_level" id="security_level_2" value="2">
+                                        <label class="form-check-label" for="security_level_2">Level 2 &mdash; Read/Write Access</label>
+                                    </div>
+                                </fieldset>
                             </div>
                         </div>
                     </div>
@@ -208,8 +217,15 @@ $advStmt->close();
                         <h5 class="fw-bold text-dark border-bottom pb-2 mb-3">Student Details</h5>
                         <div class="row g-3">
                             <div class="col-md-4">
-                                <label for="student_year" class="form-label small fw-bold">Student Year (1-5) <span class="text-danger">*</span></label>
-                                <input type="number" name="student_year" id="student_year" class="form-control" min="1" max="5" placeholder="1=Freshman, 4=Senior, 5=Grad">
+                                <label for="student_year" class="form-label small fw-bold">Student Year <span class="text-danger">*</span></label>
+                                <select name="student_year" id="student_year" class="form-select">
+                                    <option value="">Select Student Year</option>
+                                    <option value="1">Freshman (Year 1)</option>
+                                    <option value="2">Sophomore (Year 2)</option>
+                                    <option value="3">Junior (Year 3)</option>
+                                    <option value="4">Senior (Year 4)</option>
+                                    <option value="5">Graduate (Year 5)</option>
+                                </select>
                             </div>
                             <div class="col-md-4">
                                 <label for="department_id" class="form-label small fw-bold">Department <span class="text-danger">*</span></label>

@@ -148,8 +148,9 @@ $mnReqStmt->close();
                     Review degree tracks, inspect curriculum requirements, and declare or update your academic programs.
                 </div>
             </div>
-            <div>
+            <div class="d-flex flex-wrap align-items-center gap-2">
                 <a href="degree_audit.php" class="btn btn-outline-primary btn-sm">&larr; View Degree Audit</a>
+                <a href="student_dashboard.php" class="btn btn-outline-secondary btn-sm">&larr; Back to Dashboard</a>
             </div>
         </div>
 

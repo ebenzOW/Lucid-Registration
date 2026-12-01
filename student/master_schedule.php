@@ -105,7 +105,7 @@ $hasActiveFilters = ($filterCrn || $filterDept || $filterCourseType !== '' || $f
                     Browse and search course section offerings for <strong><?= htmlspecialchars($semester_name, ENT_QUOTES, 'UTF-8') ?></strong>.
                 </div>
             </div>
-            <div>
+            <div class="d-flex flex-wrap align-items-center gap-2">
                 <?php if ($is_reg_open): ?>
                     <a href="register.php?semester=<?= (int)$selected_sem_id ?>" class="btn btn-success btn-sm">
                         Register for <?= htmlspecialchars($semester_name, ENT_QUOTES, 'UTF-8') ?>
@@ -113,6 +113,7 @@ $hasActiveFilters = ($filterCrn || $filterDept || $filterCourseType !== '' || $f
                 <?php else: ?>
                     <span class="badge text-bg-secondary p-2">Registration Closed for <?= htmlspecialchars($semester_name, ENT_QUOTES, 'UTF-8') ?></span>
                 <?php endif; ?>
+                <a href="student_dashboard.php" class="btn btn-outline-secondary btn-sm">&larr; Back to Dashboard</a>
             </div>
         </div>
 

@@ -325,6 +325,28 @@ $advisingKpiStmt->close();
 
     <div class="container-fluid px-lg-5 mb-5">
 
+        <!-- Page Header: matches Create User and View Users -->
+        <div class="d-flex flex-wrap justify-content-between align-items-center mb-4 gap-2">
+            <div>
+                <h2 class="fw-bold mb-1">Academic Advising Management</h2>
+                <div class="text-secondary">
+                    Inspect student advisor assignments, review faculty advisee rosters, verify advising capacities (max 15), and assign eligible full-time faculty advisors.
+                </div>
+            </div>
+            <div class="d-flex flex-wrap align-items-center gap-2">
+                <?php if ($canWrite): ?>
+                    <span class="badge bg-success-subtle text-success border border-success-subtle px-3 py-2">
+                        Security Level <?= htmlspecialchars((string)($_SESSION["Security_Level"] ?? '2')) ?>: Full Write Access
+                    </span>
+                <?php else: ?>
+                    <span class="badge bg-warning-subtle text-warning border border-warning-subtle px-3 py-2">
+                        Security Level 1: Read-Only Mode
+                    </span>
+                <?php endif; ?>
+                <a href="admin_dashboard.php" class="btn btn-outline-secondary btn-sm">&larr; Back to Dashboard</a>
+            </div>
+        </div>
+
         <!-- Flash Message Alerts -->
         <?php if (!empty($successMessage)): ?>
             <div class="alert alert-success alert-dismissible fade show shadow-sm" role="alert">
@@ -340,78 +362,65 @@ $advisingKpiStmt->close();
             </div>
         <?php endif; ?>
 
-        <!-- Page Header & Key Metrics -->
-        <div class="card shadow-sm border-0 mb-4">
-            <div class="card-body p-4 bg-white rounded-3">
-                <div class="d-flex flex-wrap justify-content-between align-items-center gap-3">
-                    <div>
-                        <h2 class="fw-bold mb-1">Academic Advising Management</h2>
-                        <p class="text-secondary mb-0">
-                            Inspect student advisor assignments, review faculty advisee rosters, verify statutory advising capacities (max 15), and assign eligible full-time faculty advisors.
-                        </p>
-                    </div>
-                    <div>
-                        <?php if ($canWrite): ?>
-                            <span class="badge bg-success-subtle text-success border border-success-subtle px-3 py-2 fs-6">
-                                Security Level <?= htmlspecialchars((string)($_SESSION["Security_Level"] ?? '2')) ?>: Full Write Access
-                            </span>
-                        <?php else: ?>
-                            <span class="badge bg-warning-subtle text-warning border border-warning-subtle px-3 py-2 fs-6">
-                                Security Level 1: Read-Only Mode
-                            </span>
-                        <?php endif; ?>
+        <!-- Advising KPI Cards: same white-card presentation as other admin pages -->
+        <div class="row g-3 mb-4">
+            <div class="col-sm-6 col-lg-3">
+                <div class="card border-0 shadow-sm rounded-3 h-100">
+                    <div class="card-body p-3">
+                        <div class="text-secondary small text-uppercase fw-bold">Total Students</div>
+                        <div class="fs-4 fw-bold text-dark"><?= count($students) ?></div>
+                        <div class="small text-muted"><?= $studentsAdvisedCount ?> Advised &bull; <?= $studentsUnadvisedCount ?> Pending</div>
                     </div>
                 </div>
-
-                <!-- KPI Metric Counters -->
-                <div class="row g-3 mt-3">
-                    <div class="col-sm-6 col-lg-3">
-                        <div class="p-3 bg-light rounded-3 border">
-                            <div class="text-secondary small fw-semibold text-uppercase">Total Students</div>
-                            <div class="h3 fw-bold mb-0 text-dark"><?= count($students) ?></div>
-                            <div class="small text-muted"><?= $studentsAdvisedCount ?> Advised &bull; <?= $studentsUnadvisedCount ?> Pending</div>
-                        </div>
+            </div>
+            <div class="col-sm-6 col-lg-3">
+                <div class="card border-0 shadow-sm rounded-3 h-100">
+                    <div class="card-body p-3">
+                        <div class="text-secondary small text-uppercase fw-bold">Students With Advisors</div>
+                        <div class="fs-4 fw-bold text-success"><?= $studentsAdvisedCount ?></div>
+                        <div class="small text-muted"><?= count($students) > 0 ? round(($studentsAdvisedCount / count($students)) * 100, 1) : 0 ?>% Coverage</div>
                     </div>
-                    <div class="col-sm-6 col-lg-3">
-                        <div class="p-3 bg-light rounded-3 border">
-                            <div class="text-secondary small fw-semibold text-uppercase">Students With Advisors</div>
-                            <div class="h3 fw-bold mb-0 text-success"><?= $studentsAdvisedCount ?></div>
-                            <div class="small text-muted"><?= count($students) > 0 ? round(($studentsAdvisedCount / count($students)) * 100, 1) : 0 ?>% Coverage</div>
-                        </div>
+                </div>
+            </div>
+            <div class="col-sm-6 col-lg-3">
+                <div class="card border-0 shadow-sm rounded-3 h-100">
+                    <div class="card-body p-3">
+                        <div class="text-secondary small text-uppercase fw-bold">Eligible Faculty (Full-Time)</div>
+                        <div class="fs-4 fw-bold text-primary"><?= (int)$advisingStats['eligible_faculty_count'] ?></div>
+                        <div class="small text-muted">of <?= (int)$advisingStats['total_ft_faculty'] ?> Full-Time (<?= (int)$advisingStats['full_faculty_count'] ?> at 15/15 capacity)</div>
                     </div>
-                    <div class="col-sm-6 col-lg-3">
-                        <div class="p-3 bg-light rounded-3 border">
-                            <div class="text-secondary small fw-semibold text-uppercase">Eligible Faculty (Full-Time)</div>
-                            <div class="h3 fw-bold mb-0 text-primary"><?= (int)$advisingStats['eligible_faculty_count'] ?></div>
-                            <div class="small text-muted">of <?= (int)$advisingStats['total_ft_faculty'] ?> Full-Time (<?= (int)$advisingStats['full_faculty_count'] ?> at 15/15 max capacity)</div>
-                        </div>
-                    </div>
-                    <div class="col-sm-6 col-lg-3">
-                        <div class="p-3 bg-light rounded-3 border">
-                            <div class="text-secondary small fw-semibold text-uppercase">Available Advising Slots</div>
-                            <div class="h3 fw-bold mb-0 text-info"><?= $totalAvailableSpots ?></div>
-                            <div class="small text-muted">Across <?= $totalFullTimeFaculty ?> Full-Time Professors (Max 15/prof)</div>
-                        </div>
+                </div>
+            </div>
+            <div class="col-sm-6 col-lg-3">
+                <div class="card border-0 shadow-sm rounded-3 h-100">
+                    <div class="card-body p-3">
+                        <div class="text-secondary small text-uppercase fw-bold">Available Advising Slots</div>
+                        <div class="fs-4 fw-bold text-info"><?= $totalAvailableSpots ?></div>
+                        <div class="small text-muted">Across <?= $totalFullTimeFaculty ?> Full-Time Professors (Max 15/prof)</div>
                     </div>
                 </div>
             </div>
         </div>
 
-        <!-- Navigation Tabs: Students View vs. Faculty View -->
-        <ul class="nav nav-pills mb-4" id="advisingTabs" role="tablist">
-            <li class="nav-item" role="presentation">
-                <a class="nav-link <?= $activeTab === 'students' ? 'active fw-bold' : 'text-dark' ?>" 
-                   id="students-tab" href="?tab=students" role="tab">
-                    Student Advising Directory (<?= count($students) ?>)
-                </a>
-            </li>
-            <li class="nav-item" role="presentation">
-                <a class="nav-link <?= $activeTab === 'faculty' ? 'active fw-bold' : 'text-dark' ?>" 
-                   id="faculty-tab" href="?tab=faculty" role="tab">
-                    Faculty Advising Roster &amp; Capacity (<?= count($facultyList) ?>)
-                </a>
-            </li>
-        </ul>
+        <!-- Advising navigation uses the same card + filled pills as the User Directory -->
+        <div class="card shadow-sm border-0 mb-4">
+            <div class="card-body p-2 bg-white">
+                <ul class="nav nav-pills nav-fill" id="advisingTabs">
+                    <li class="nav-item">
+                        <a class="nav-link <?= $activeTab === 'students' ? 'active' : '' ?>"
+                           id="students-tab" href="?tab=students" <?= $activeTab === 'students' ? 'aria-current="page"' : '' ?>>
+                            <strong>Student Advising Directory (<?= count($students) ?>)</strong>
+                        </a>
+                    </li>
+                    <li class="nav-item">
+                        <a class="nav-link <?= $activeTab === 'faculty' ? 'active' : '' ?>"
+                           id="faculty-tab" href="?tab=faculty" <?= $activeTab === 'faculty' ? 'aria-current="page"' : '' ?>>
+                            <strong>Faculty Advising Roster &amp; Capacity (<?= count($facultyList) ?>)</strong>
+                        </a>
+                    </li>
+                </ul>
+            </div>
+        </div>
 
         <?php if ($activeTab === 'students'): ?>
             <!-- =============================================================== -->
@@ -485,11 +494,15 @@ $advisingKpiStmt->close();
             </div>
 
             <!-- Students Table -->
-            <div class="card shadow-sm border-0">
+            <div class="card shadow-sm border-0 mb-4">
+                <div class="card-header bg-white py-3 d-flex flex-wrap justify-content-between align-items-center gap-2">
+                    <h5 class="mb-0 fw-bold">Student Advising Directory</h5>
+                    <span class="badge bg-secondary"><?= count($students) ?> Total Students</span>
+                </div>
                 <div class="card-body p-0">
                     <div class="table-responsive">
-                        <table class="table table-hover align-middle mb-0" id="studentsTable">
-                            <thead class="table-dark">
+                        <table class="table table-hover table-striped mb-0 align-middle small" id="studentsTable">
+                            <thead class="table-light">
                                 <tr>
                                     <th style="width: 40px;" class="text-center">
                                         <input type="checkbox" id="selectAllStudentsCheckbox" class="form-check-input" <?= $canWrite ? '' : 'disabled' ?>>
@@ -634,11 +647,15 @@ $advisingKpiStmt->close();
             </div>
 
             <!-- Faculty Roster Table -->
-            <div class="card shadow-sm border-0">
+            <div class="card shadow-sm border-0 mb-4">
+                <div class="card-header bg-white py-3 d-flex flex-wrap justify-content-between align-items-center gap-2">
+                    <h5 class="mb-0 fw-bold">Faculty Advising Roster &amp; Capacity</h5>
+                    <span class="badge bg-secondary"><?= count($facultyList) ?> Total Faculty</span>
+                </div>
                 <div class="card-body p-0">
                     <div class="table-responsive">
-                        <table class="table table-hover align-middle mb-0" id="facultyTable">
-                            <thead class="table-dark">
+                        <table class="table table-hover table-striped mb-0 align-middle small" id="facultyTable">
+                            <thead class="table-light">
                                 <tr>
                                     <th>Faculty Member</th>
                                     <th>Academic Department(s)</th>

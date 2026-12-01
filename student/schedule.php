@@ -80,7 +80,7 @@ $course_count    = count($enrolledCourses);
                     Review your enrolled courses, time slots, room locations, and instructors.
                 </div>
             </div>
-            <div class="d-flex gap-2">
+            <div class="d-flex flex-wrap gap-2">
                 <a href="master_schedule.php?semester=<?= (int)$selected_sem_id ?>" class="btn btn-outline-secondary btn-sm">
                     Browse Master Schedule
                 </a>
@@ -89,6 +89,7 @@ $course_count    = count($enrolledCourses);
                         Manage / Add-Drop Classes
                     </a>
                 <?php endif; ?>
+                <a href="student_dashboard.php" class="btn btn-outline-secondary btn-sm">&larr; Back to Dashboard</a>
             </div>
         </div>
 

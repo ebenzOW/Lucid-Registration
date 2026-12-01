@@ -261,9 +261,6 @@ function renderFacultyNavbar(mysqli $conn, int $faculty_id, string $activePage =
                         <a class="nav-link text-nowrap{$adviseesActiveClass}"{$adviseesAria} href="view_advisees.php">View Advisees</a>
                     </li>
                     <li class="nav-item">
-                        <a class="nav-link text-nowrap{$profActiveClass}"{$profAria} href="../user_profile.php?user_id={$escapedFacultyId}">My Profile</a>
-                    </li>
-                    <li class="nav-item">
                         <a class="nav-link text-nowrap{$reqActiveClass}"{$reqAria} href="profile_requests.php">Profile Requests</a>
                     </li>
                 </ul>

@@ -268,6 +268,28 @@ function computeRequestDiffs(array $r): array {
 
     <div class="container-fluid px-lg-5 mb-5">
 
+        <!-- Page Header: consistent with View Users and Manage Advisors -->
+        <div class="d-flex flex-wrap justify-content-between align-items-center mb-4 gap-2">
+            <div>
+                <h2 class="fw-bold mb-1">Profile Change Requests &amp; System Audit Hub</h2>
+                <div class="text-secondary">
+                    Review student and faculty profile update requests, inspect <code>USER_UPDATE_LOG</code> records, and track all administrator activity in <code>ADMIN_ACTIVITY_LOG</code>.
+                </div>
+            </div>
+            <div class="d-flex flex-wrap align-items-center gap-2">
+                <?php if ($canWrite): ?>
+                    <span class="badge bg-success-subtle text-success border border-success-subtle px-3 py-2">
+                        Security Level <?= (int)($_SESSION['Security_Level'] ?? 2) ?>: Write Access Enabled
+                    </span>
+                <?php else: ?>
+                    <span class="badge bg-warning-subtle text-warning border border-warning-subtle px-3 py-2">
+                        Security Level 1: Read-Only Mode
+                    </span>
+                <?php endif; ?>
+                <a href="admin_dashboard.php" class="btn btn-outline-secondary btn-sm">&larr; Back to Dashboard</a>
+            </div>
+        </div>
+
         <!-- Flash Messages -->
         <?php if ($successMessage !== ''): ?>
             <div class="alert alert-success alert-dismissible fade show shadow-sm" role="alert">
@@ -283,137 +305,131 @@ function computeRequestDiffs(array $r): array {
             </div>
         <?php endif; ?>
 
-        <!-- Page Header & Summary KPI Cards -->
-        <div class="card shadow-sm border-0 mb-4">
-            <div class="card-body p-4 bg-white rounded-3">
-                <div class="d-flex flex-wrap justify-content-between align-items-center gap-3">
-                    <div>
-                        <h2 class="fw-bold mb-1">Profile Change Requests &amp; System Audit Hub</h2>
-                        <p class="text-secondary mb-0">
-                            Review student and faculty profile update requests, inspect <code>USER_UPDATE_LOG</code> records, and track all administrator activity in <code>ADMIN_ACTIVITY_LOG</code>.
-                        </p>
-                    </div>
-                    <div class="d-flex align-items-center gap-2">
-                        <span class="badge bg-dark-subtle text-dark border border-dark-subtle px-3 py-2 fs-6">
-                            Total Admin Activity: <?= $totalActivityCount ?>
-                        </span>
-                        <?php if ($canWrite): ?>
-                            <span class="badge bg-success-subtle text-success border border-success-subtle px-3 py-2 fs-6">
-                                Security Level <?= (int)($_SESSION['Security_Level'] ?? 2) ?>: Write Access Enabled
-                            </span>
-                        <?php else: ?>
-                            <span class="badge bg-warning-subtle text-warning border border-warning-subtle px-3 py-2 fs-6">
-                                Security Level 1: Read-Only Mode
-                            </span>
-                        <?php endif; ?>
+        <!-- Summary metrics: individual cards, like the other admin pages -->
+        <div class="row row-cols-1 row-cols-sm-2 row-cols-xl-5 g-3 mb-4">
+            <div class="col">
+                <div class="card border-0 shadow-sm rounded-3 h-100">
+                    <div class="card-body p-3">
+                        <div class="text-secondary small text-uppercase fw-bold">Pending Review</div>
+                        <div class="fs-4 fw-bold text-warning"><?= $pendingCount ?></div>
+                        <div class="small text-muted">Awaiting admin decision</div>
                     </div>
                 </div>
-
-                <div class="row row-cols-1 row-cols-sm-2 row-cols-xl-5 g-3 mt-3">
-                    <div class="col">
-                        <div class="p-3 bg-light rounded-3 border h-100">
-                            <div class="text-secondary small fw-semibold text-uppercase">Pending Review</div>
-                            <div class="h3 fw-bold mb-0 text-warning"><?= $pendingCount ?></div>
-                            <div class="small text-muted">Awaiting admin decision</div>
-                        </div>
+            </div>
+            <div class="col">
+                <div class="card border-0 shadow-sm rounded-3 h-100">
+                    <div class="card-body p-3">
+                        <div class="text-secondary small text-uppercase fw-bold">Approved Requests</div>
+                        <div class="fs-4 fw-bold text-success"><?= $approvedCount ?></div>
+                        <div class="small text-muted">Applied to USER table</div>
                     </div>
-                    <div class="col">
-                        <div class="p-3 bg-light rounded-3 border h-100">
-                            <div class="text-secondary small fw-semibold text-uppercase">Approved Requests</div>
-                            <div class="h3 fw-bold mb-0 text-success"><?= $approvedCount ?></div>
-                            <div class="small text-muted">Applied to USER table</div>
-                        </div>
+                </div>
+            </div>
+            <div class="col">
+                <div class="card border-0 shadow-sm rounded-3 h-100">
+                    <div class="card-body p-3">
+                        <div class="text-secondary small text-uppercase fw-bold">Rejected Requests</div>
+                        <div class="fs-4 fw-bold text-danger"><?= $rejectedCount ?></div>
+                        <div class="small text-muted">Declined by administrator</div>
                     </div>
-                    <div class="col">
-                        <div class="p-3 bg-light rounded-3 border h-100">
-                            <div class="text-secondary small fw-semibold text-uppercase">Rejected Requests</div>
-                            <div class="h3 fw-bold mb-0 text-danger"><?= $rejectedCount ?></div>
-                            <div class="small text-muted">Declined by administrator</div>
-                        </div>
+                </div>
+            </div>
+            <div class="col">
+                <div class="card border-0 shadow-sm rounded-3 h-100">
+                    <div class="card-body p-3">
+                        <div class="text-secondary small text-uppercase fw-bold">User Update Log</div>
+                        <div class="fs-4 fw-bold text-primary"><?= count($auditLogs) ?></div>
+                        <div class="small text-muted">Recorded in USER_UPDATE_LOG</div>
                     </div>
-                    <div class="col">
-                        <div class="p-3 bg-light rounded-3 border h-100">
-                            <div class="text-secondary small fw-semibold text-uppercase">User Update Log</div>
-                            <div class="h3 fw-bold mb-0 text-primary"><?= count($auditLogs) ?></div>
-                            <div class="small text-muted">Recorded in USER_UPDATE_LOG</div>
-                        </div>
-                    </div>
-                    <div class="col">
-                        <div class="p-3 bg-light rounded-3 border h-100">
-                            <div class="text-secondary small fw-semibold text-uppercase">All Admin Activity</div>
-                            <div class="h3 fw-bold mb-0 text-dark"><?= $totalActivityCount ?></div>
-                            <div class="small text-muted">Recorded in ADMIN_ACTIVITY_LOG</div>
-                        </div>
+                </div>
+            </div>
+            <div class="col">
+                <div class="card border-0 shadow-sm rounded-3 h-100">
+                    <div class="card-body p-3">
+                        <div class="text-secondary small text-uppercase fw-bold">All Admin Activity</div>
+                        <div class="fs-4 fw-bold text-dark"><?= $totalActivityCount ?></div>
+                        <div class="small text-muted">Recorded in ADMIN_ACTIVITY_LOG</div>
                     </div>
                 </div>
             </div>
         </div>
 
-        <!-- Navigation Tabs & Search Filter Bar -->
-        <div class="d-flex flex-wrap justify-content-between align-items-center gap-3 mb-4">
-            <ul class="nav nav-pills" role="tablist">
-                <li class="nav-item">
-                    <a class="nav-link <?= $activeTab === 'requests' ? 'active fw-bold' : 'text-dark' ?>"
-                       href="?tab=requests&status=<?= urlencode($statusFilter) ?>&role=<?= urlencode($roleFilter) ?>&search_user=<?= urlencode($searchUser) ?>">
-                        Profile Change Requests (<?= count($allRequests) ?>)
-                    </a>
-                </li>
-                <li class="nav-item">
-                    <a class="nav-link <?= $activeTab === 'audit_log' ? 'active fw-bold' : 'text-dark' ?>"
-                       href="?tab=audit_log&role=<?= urlencode($roleFilter) ?>&search_user=<?= urlencode($searchUser) ?>">
-                        USER_UPDATE_LOG Audit Trail (<?= count($auditLogs) ?>)
-                    </a>
-                </li>
-                <li class="nav-item">
-                    <a class="nav-link <?= $activeTab === 'activity_log' ? 'active fw-bold' : 'text-dark' ?>"
-                       href="?tab=activity_log&entity=<?= urlencode($entityFilter) ?>&search_user=<?= urlencode($searchUser) ?>">
-                        All Admin Activity (<?= count($activityLogs) ?>)
-                    </a>
-                </li>
-            </ul>
+        <!-- Navigation Tabs: full-width blue pills on a white card -->
+        <div class="card shadow-sm border-0 mb-4">
+            <div class="card-body p-2 bg-white">
+                <ul class="nav nav-pills nav-fill" role="tablist">
+                    <li class="nav-item">
+                        <a class="nav-link <?= $activeTab === 'requests' ? 'active fw-bold' : 'text-dark' ?>"
+                           href="?tab=requests&status=<?= urlencode($statusFilter) ?>&role=<?= urlencode($roleFilter) ?>&search_user=<?= urlencode($searchUser) ?>">
+                            Profile Change Requests (<?= count($allRequests) ?>)
+                        </a>
+                    </li>
+                    <li class="nav-item">
+                        <a class="nav-link <?= $activeTab === 'audit_log' ? 'active fw-bold' : 'text-dark' ?>"
+                           href="?tab=audit_log&role=<?= urlencode($roleFilter) ?>&search_user=<?= urlencode($searchUser) ?>">
+                            USER_UPDATE_LOG Audit Trail (<?= count($auditLogs) ?>)
+                        </a>
+                    </li>
+                    <li class="nav-item">
+                        <a class="nav-link <?= $activeTab === 'activity_log' ? 'active fw-bold' : 'text-dark' ?>"
+                           href="?tab=activity_log&entity=<?= urlencode($entityFilter) ?>&search_user=<?= urlencode($searchUser) ?>">
+                            All Admin Activity (<?= count($activityLogs) ?>)
+                        </a>
+                    </li>
+                </ul>
+            </div>
+        </div>
 
-            <form method="GET" action="manage_change_requests.php" class="d-flex flex-wrap gap-2 align-items-center">
-                <input type="hidden" name="tab" value="<?= htmlspecialchars($activeTab, ENT_QUOTES, 'UTF-8') ?>">
-                <?php if ($activeTab === 'requests'): ?>
-                    <select name="status" class="form-select form-select-sm" style="width: auto;" onchange="this.form.submit()">
-                        <option value="All" <?= $statusFilter === 'All' ? 'selected' : '' ?>>All Statuses</option>
-                        <option value="Pending" <?= $statusFilter === 'Pending' ? 'selected' : '' ?>>Pending Only (<?= $pendingCount ?>)</option>
-                        <option value="Approved" <?= $statusFilter === 'Approved' ? 'selected' : '' ?>>Approved Only (<?= $approvedCount ?>)</option>
-                        <option value="Rejected" <?= $statusFilter === 'Rejected' ? 'selected' : '' ?>>Rejected Only (<?= $rejectedCount ?>)</option>
-                    </select>
-                <?php endif; ?>
-                <?php if ($activeTab === 'activity_log'): ?>
-                    <select name="entity" class="form-select form-select-sm" style="width: auto;" onchange="this.form.submit()">
-                        <?php foreach ($validEntities as $entOption): ?>
-                            <option value="<?= htmlspecialchars($entOption, ENT_QUOTES, 'UTF-8') ?>" <?= $entityFilter === $entOption ? 'selected' : '' ?>>
-                                <?= $entOption === 'All' ? 'All Entities' : htmlspecialchars($entOption, ENT_QUOTES, 'UTF-8') ?>
-                            </option>
-                        <?php endforeach; ?>
-                    </select>
-                <?php else: ?>
-                    <select name="role" class="form-select form-select-sm" style="width: auto;" onchange="this.form.submit()">
-                        <option value="All" <?= $roleFilter === 'All' ? 'selected' : '' ?>>All Roles</option>
-                        <option value="Student" <?= $roleFilter === 'Student' ? 'selected' : '' ?>>Students</option>
-                        <option value="Faculty" <?= $roleFilter === 'Faculty' ? 'selected' : '' ?>>Faculty</option>
-                    </select>
-                <?php endif; ?>
-                <input type="text" name="search_user" class="form-control form-control-sm" style="width: 240px;"
-                       placeholder="<?= $activeTab === 'activity_log' ? 'Search Target, Action, or Details...' : 'Search User ID or Name...' ?>"
-                       value="<?= htmlspecialchars($searchUser, ENT_QUOTES, 'UTF-8') ?>">
-                <button type="submit" class="btn btn-primary btn-sm">Filter</button>
-                <?php if ($searchUser !== '' || $statusFilter !== 'All' || $roleFilter !== 'All' || $entityFilter !== 'All'): ?>
-                    <a href="manage_change_requests.php?tab=<?= urlencode($activeTab) ?>" class="btn btn-outline-secondary btn-sm">Reset</a>
-                <?php endif; ?>
-            </form>
+        <!-- Filters: separate white card to match directory pages -->
+        <div class="card shadow-sm border-0 mb-4">
+            <div class="card-body p-3 bg-white">
+                <form method="GET" action="manage_change_requests.php" class="d-flex flex-wrap gap-2 align-items-center">
+                    <input type="hidden" name="tab" value="<?= htmlspecialchars($activeTab, ENT_QUOTES, 'UTF-8') ?>">
+                    <?php if ($activeTab === 'requests'): ?>
+                        <select name="status" class="form-select form-select-sm" style="width: auto;" onchange="this.form.submit()">
+                            <option value="All" <?= $statusFilter === 'All' ? 'selected' : '' ?>>All Statuses</option>
+                            <option value="Pending" <?= $statusFilter === 'Pending' ? 'selected' : '' ?>>Pending Only (<?= $pendingCount ?>)</option>
+                            <option value="Approved" <?= $statusFilter === 'Approved' ? 'selected' : '' ?>>Approved Only (<?= $approvedCount ?>)</option>
+                            <option value="Rejected" <?= $statusFilter === 'Rejected' ? 'selected' : '' ?>>Rejected Only (<?= $rejectedCount ?>)</option>
+                        </select>
+                    <?php endif; ?>
+                    <?php if ($activeTab === 'activity_log'): ?>
+                        <select name="entity" class="form-select form-select-sm" style="width: auto;" onchange="this.form.submit()">
+                            <?php foreach ($validEntities as $entOption): ?>
+                                <option value="<?= htmlspecialchars($entOption, ENT_QUOTES, 'UTF-8') ?>" <?= $entityFilter === $entOption ? 'selected' : '' ?>>
+                                    <?= $entOption === 'All' ? 'All Entities' : htmlspecialchars($entOption, ENT_QUOTES, 'UTF-8') ?>
+                                </option>
+                            <?php endforeach; ?>
+                        </select>
+                    <?php else: ?>
+                        <select name="role" class="form-select form-select-sm" style="width: auto;" onchange="this.form.submit()">
+                            <option value="All" <?= $roleFilter === 'All' ? 'selected' : '' ?>>All Roles</option>
+                            <option value="Student" <?= $roleFilter === 'Student' ? 'selected' : '' ?>>Students</option>
+                            <option value="Faculty" <?= $roleFilter === 'Faculty' ? 'selected' : '' ?>>Faculty</option>
+                        </select>
+                    <?php endif; ?>
+                    <input type="text" name="search_user" class="form-control form-control-sm" style="width: 240px;"
+                           placeholder="<?= $activeTab === 'activity_log' ? 'Search Target, Action, or Details...' : 'Search User ID or Name...' ?>"
+                           value="<?= htmlspecialchars($searchUser, ENT_QUOTES, 'UTF-8') ?>">
+                    <button type="submit" class="btn btn-primary btn-sm">Filter</button>
+                    <?php if ($searchUser !== '' || $statusFilter !== 'All' || $roleFilter !== 'All' || $entityFilter !== 'All'): ?>
+                        <a href="manage_change_requests.php?tab=<?= urlencode($activeTab) ?>" class="btn btn-outline-secondary btn-sm">Reset</a>
+                    <?php endif; ?>
+                </form>
+            </div>
         </div>
 
         <?php if ($activeTab === 'requests'): ?>
             <!-- TAB 1: PROFILE CHANGE REQUESTS -->
             <div class="card shadow-sm border-0">
+                <div class="card-header bg-white py-3 d-flex flex-wrap justify-content-between align-items-center gap-2">
+                    <h5 class="mb-0 fw-bold">Profile Change Requests</h5>
+                    <span class="badge bg-secondary"><?= count($allRequests) ?> Requests</span>
+                </div>
                 <div class="card-body p-0">
                     <div class="table-responsive">
-                        <table class="table table-hover align-middle mb-0">
-                            <thead class="table-dark">
+                        <table class="table table-hover table-striped align-middle mb-0 small">
+                            <thead class="table-light">
                                 <tr>
                                     <th>Req #</th>
                                     <th>User Details</th>
@@ -545,14 +561,14 @@ function computeRequestDiffs(array $r): array {
         <?php elseif ($activeTab === 'audit_log'): ?>
             <!-- TAB 2: USER_UPDATE_LOG AUDIT TRAIL -->
             <div class="card shadow-sm border-0">
-                <div class="card-header bg-white py-3 d-flex justify-content-between align-items-center">
+                <div class="card-header bg-white py-3 d-flex flex-wrap justify-content-between align-items-center gap-2">
                     <h5 class="mb-0 fw-bold">USER_UPDATE_LOG Audit Records</h5>
                     <span class="badge bg-primary"><?= count($auditLogs) ?> Log Entries</span>
                 </div>
                 <div class="card-body p-0">
                     <div class="table-responsive">
-                        <table class="table table-hover table-striped align-middle mb-0">
-                            <thead class="table-dark">
+                        <table class="table table-hover table-striped align-middle mb-0 small">
+                            <thead class="table-light">
                                 <tr>
                                     <th>Log ID</th>
                                     <th>Date &amp; Time of Change</th>
@@ -606,14 +622,14 @@ function computeRequestDiffs(array $r): array {
         <?php else: ?>
             <!-- TAB 3: ADMIN_ACTIVITY_LOG PORTAL-WIDE AUDIT TRAIL -->
             <div class="card shadow-sm border-0">
-                <div class="card-header bg-white py-3 d-flex justify-content-between align-items-center">
+                <div class="card-header bg-white py-3 d-flex flex-wrap justify-content-between align-items-center gap-2">
                     <h5 class="mb-0 fw-bold">Portal-Wide Administrator Activity Log (<code>ADMIN_ACTIVITY_LOG</code>)</h5>
                     <span class="badge bg-dark"><?= count($activityLogs) ?> Activity Entries</span>
                 </div>
                 <div class="card-body p-0">
                     <div class="table-responsive">
-                        <table class="table table-hover table-striped align-middle mb-0">
-                            <thead class="table-dark">
+                        <table class="table table-hover table-striped align-middle mb-0 small">
+                            <thead class="table-light">
                                 <tr>
                                     <th>Activity ID</th>
                                     <th>Date &amp; Time</th>
