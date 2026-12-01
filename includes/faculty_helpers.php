@@ -79,6 +79,7 @@ function getFacultyProfileDetails(mysqli $conn, int $faculty_id, bool $includeAd
         FROM DEPARTMENT_MANAGERS dm
         JOIN DEPARTMENT d ON dm.Department_ID = d.Department_ID
         WHERE dm.Faculty_ID = ?
+          AND LOWER(dm.Role) NOT IN ('chair', 'department chair')
     ");
     $leadStmt->bind_param("ii", $faculty_id, $faculty_id);
     $leadStmt->execute();
@@ -90,17 +91,29 @@ function getFacultyProfileDetails(mysqli $conn, int $faculty_id, bool $includeAd
     $leadStmt->close();
     $facultyData['leadership'] = $leadership;
 
+    $activeTerms = getActiveSemesters($conn, true);
+    $currentSemId  = $activeTerms['current_id'];
+    $upcomingSemId = $activeTerms['upcoming_id'];
+    $curParam = $currentSemId ?? -1;
+    $upcParam = $upcomingSemId ?? -1;
+
     $secCountStmt = $conn->prepare("
         SELECT
-            (SELECT COUNT(*) FROM COURSE_SECTIONS WHERE Faculty_ID = ? AND Semester_ID = 202608) AS fall_load,
-            (SELECT COUNT(*) FROM COURSE_SECTIONS WHERE Faculty_ID = ? AND Semester_ID = 202701) AS spring_load
+            (SELECT COUNT(*) FROM COURSE_SECTIONS WHERE Faculty_ID = ? AND Semester_ID = ?) AS current_load,
+            (SELECT COUNT(*) FROM COURSE_SECTIONS WHERE Faculty_ID = ? AND Semester_ID = ?) AS upcoming_load
     ");
-    $secCountStmt->bind_param("ii", $faculty_id, $faculty_id);
+    $secCountStmt->bind_param("iiii", $faculty_id, $curParam, $faculty_id, $upcParam);
     $secCountStmt->execute();
     $loadCounts = $secCountStmt->get_result()->fetch_assoc();
     $secCountStmt->close();
-    $facultyData['fall_load'] = (int)($loadCounts['fall_load'] ?? 0);
-    $facultyData['spring_load'] = (int)($loadCounts['spring_load'] ?? 0);
+    $currentLoad  = ($currentSemId !== null) ? (int)($loadCounts['current_load'] ?? 0) : 0;
+    $upcomingLoad = ($upcomingSemId !== null) ? (int)($loadCounts['upcoming_load'] ?? 0) : 0;
+    $facultyData['current_load']   = $currentLoad;
+    $facultyData['upcoming_load']  = $upcomingLoad;
+    $facultyData['current_label']  = $activeTerms['current_label'];
+    $facultyData['upcoming_label'] = $activeTerms['upcoming_label'];
+    $facultyData['fall_load']      = $currentLoad;
+    $facultyData['spring_load']    = $upcomingLoad;
 
     if ($includeAdviseeList) {
         $advisees = getFacultyAdvisees($conn, $faculty_id);
@@ -141,7 +154,7 @@ function getFacultyScheduleBySemester(mysqli $conn, int $faculty_id, ?int $semes
                b.Building_Name, r.Room_NO, r.Room_Type,
                s.Semester_Name, s.Semester_Year, s.Start_Date, s.End_Date,
                CASE 
-                   WHEN cs.Semester_ID < 202608 THEN (SELECT COUNT(*) FROM STUDENT_HISTORY sh WHERE sh.CRN = cs.CRN) 
+                   WHEN (s.End_Date < CURRENT_DATE() OR COALESCE(cs.Status, 'Active') = 'Past') THEN (SELECT COUNT(*) FROM STUDENT_HISTORY sh WHERE sh.CRN = cs.CRN) 
                    ELSE (SELECT COUNT(*) FROM ENROLLMENT e WHERE e.CRN = cs.CRN) 
                END AS Enrolled_Count
         FROM COURSE_SECTIONS cs
@@ -185,7 +198,12 @@ function getFacultyScheduleBySemester(mysqli $conn, int $faculty_id, ?int $semes
 function getSectionRoster(mysqli $conn, int $crn, ?int $faculty_id = null): ?array {
     $crn = (int)$crn;
 
-    $secStmt = $conn->prepare("SELECT CRN, Semester_ID, Faculty_ID FROM COURSE_SECTIONS WHERE CRN = ?");
+    $secStmt = $conn->prepare("
+        SELECT cs.CRN, cs.Semester_ID, cs.Faculty_ID, cs.Status, s.End_Date
+        FROM COURSE_SECTIONS cs
+        LEFT JOIN SEMESTER s ON cs.Semester_ID = s.Semester_ID
+        WHERE cs.CRN = ?
+    ");
     $secStmt->bind_param("i", $crn);
     $secStmt->execute();
     $sec = $secStmt->get_result()->fetch_assoc();
@@ -199,7 +217,7 @@ function getSectionRoster(mysqli $conn, int $crn, ?int $faculty_id = null): ?arr
         return null;
     }
 
-    $isHistorical = ((int)$sec['Semester_ID'] < 202608);
+    $isHistorical = ((!empty($sec['End_Date']) && $sec['End_Date'] < date('Y-m-d')) || ($sec['Status'] ?? '') === 'Past');
 
     if ($isHistorical) {
         $stmt = $conn->prepare("

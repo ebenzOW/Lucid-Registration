@@ -1,7 +1,7 @@
 <?php
 /**
  * Lucid University Course Registration System
- * Student Course Registration Portal - Spring 2027 (Semester_ID = 202701)
+ * Student Course Registration Portal
  *
  * Clean, lightweight PHP/HTML interface with standard Bootstrap styling
  * and pure HTML form submissions (zero custom JavaScript).
@@ -30,7 +30,11 @@ $max_credits       = $student['max_credits'];
 $holds = getStudentHolds($conn, $student_id);
 $has_active_holds = !empty($holds);
 
-// 3. Fetch Semesters where course sections exist AND registration is not past Last_Day_Of_Registration
+// 3. Resolve Active Current & Upcoming Semesters + Available Registration Terms
+$activeTerms   = getActiveSemesters($conn, true);
+$currentSemId  = $activeTerms['current_id'];
+$upcomingSemId = $activeTerms['upcoming_id'];
+
 $semStmt = $conn->prepare("
     SELECT DISTINCT s.Semester_ID, s.Semester_Name, s.Semester_Year,
            s.Start_Date, s.End_Date,
@@ -40,8 +44,8 @@ $semStmt = $conn->prepare("
     FROM SEMESTER s
     JOIN INFORMATION_RELATION ir ON s.Semester_ID = ir.Semester_ID
     JOIN COURSE_SECTIONS cs ON s.Semester_ID = cs.Semester_ID
-    WHERE s.Semester_ID >= 202608
-    ORDER BY s.Semester_ID ASC
+    WHERE s.End_Date >= CURRENT_DATE()
+    ORDER BY s.Start_Date ASC, s.Semester_ID ASC
 ");
 $semStmt->execute();
 $semRes = $semStmt->get_result();
@@ -51,7 +55,7 @@ while ($sRow = $semRes->fetch_assoc()) {
 }
 $semStmt->close();
 
-// Determine selected semester: default to earliest semester with open registration
+// Determine selected semester: earliest with open registration, else upcoming, else current, else first available
 $selected_sem_id = isset($_GET['semester']) ? filter_var($_GET['semester'], FILTER_VALIDATE_INT) : null;
 if (!$selected_sem_id || !isset($availableSemesters[$selected_sem_id])) {
     $selected_sem_id = null;
@@ -62,26 +66,26 @@ if (!$selected_sem_id || !isset($availableSemesters[$selected_sem_id])) {
         }
     }
     if (!$selected_sem_id) {
-        if (isset($availableSemesters[202701])) {
-            $selected_sem_id = 202701;
-        } elseif (isset($availableSemesters[202608])) {
-            $selected_sem_id = 202608;
+        if ($upcomingSemId !== null && isset($availableSemesters[$upcomingSemId])) {
+            $selected_sem_id = $upcomingSemId;
+        } elseif ($currentSemId !== null && isset($availableSemesters[$currentSemId])) {
+            $selected_sem_id = $currentSemId;
         } elseif (!empty($availableSemesters)) {
             $firstSem = reset($availableSemesters);
             $selected_sem_id = (int)$firstSem['Semester_ID'];
         } else {
-            $selected_sem_id = 202701;
+            $selected_sem_id = $upcomingSemId ?? $currentSemId ?? 0;
         }
     }
 }
 
 // Fetch registration window for the selected semester
 $currentSem = $availableSemesters[$selected_sem_id] ?? null;
-if (!$currentSem) {
+if (!$currentSem && $selected_sem_id > 0) {
     $currentSem = getSemesterInfo($conn, $selected_sem_id);
 }
 
-$semester_label = $currentSem ? ($currentSem['Semester_Name'] . ' ' . $currentSem['Semester_Year']) : "Spring 2027";
+$semester_label = $currentSem ? ($currentSem['Semester_Name'] . ' ' . $currentSem['Semester_Year']) : ($activeTerms['upcoming_label'] ?? 'Selected Term');
 $is_reg_open    = $currentSem ? (bool)$currentSem['is_reg_open'] : false;
 $is_drop_open   = $currentSem ? (bool)$currentSem['is_drop_open'] : false;
 
@@ -99,6 +103,7 @@ $timeSlots     = $filterOptions['time_slots'];
 
 // 6. Master Catalog Browser Query via searchMasterSchedule()
 $filterDept       = isset($_GET['dept']) ? filter_var($_GET['dept'], FILTER_VALIDATE_INT) : null;
+$filterCourseType = isset($_GET['course_type']) && in_array($_GET['course_type'], ['Undergraduate', 'Graduate'], true) ? $_GET['course_type'] : '';
 $filterSearch     = isset($_GET['search']) ? trim($_GET['search']) : '';
 $filterCrn        = isset($_GET['crn']) ? filter_var($_GET['crn'], FILTER_VALIDATE_INT) : null;
 $filterSection    = (isset($_GET['section']) && trim($_GET['section']) !== '') ? trim($_GET['section']) : null;
@@ -110,6 +115,7 @@ $filterOpenOnly   = !empty($_GET['open_only']);
 $searchFilters = [
     'semester_id'  => $selected_sem_id,
     'dept'         => $filterDept,
+    'course_type'  => $filterCourseType,
     'search'       => $filterSearch,
     'crn'          => $filterCrn,
     'section'      => $filterSection,
@@ -180,10 +186,12 @@ unset($_SESSION['flash_error'], $_SESSION['flash_success']);
                         ?>
                             <a class="nav-link text-center flex-fill <?= $isActive ? 'active' : '' ?>" href="register.php?semester=<?= (int)$sId ?>">
                                 <strong><?= $termName ?></strong>
-                                <?php if ($sId === 202608): ?>
-                                    <span class="badge <?= $isActive ? 'text-bg-light' : 'bg-secondary' ?> ms-1">Fall Term</span>
-                                <?php elseif ($sId === 202701): ?>
-                                    <span class="badge <?= $isActive ? 'text-bg-light' : 'bg-primary' ?> ms-1">Spring Term</span>
+                                <?php if ($currentSemId !== null && $sId === $currentSemId): ?>
+                                    <span class="badge <?= $isActive ? 'text-bg-light' : 'bg-secondary' ?> ms-1">Current Term</span>
+                                <?php elseif ($upcomingSemId !== null && $sId === $upcomingSemId): ?>
+                                    <span class="badge <?= $isActive ? 'text-bg-light' : 'bg-primary' ?> ms-1">Upcoming Term</span>
+                                <?php else: ?>
+                                    <span class="badge <?= $isActive ? 'text-bg-light' : 'bg-secondary' ?> ms-1"><?= escapeHtml($sData['Semester_Name'] . ' Term') ?></span>
                                 <?php endif; ?>
                             </a>
                         <?php endforeach; ?>
@@ -330,6 +338,14 @@ unset($_SESSION['flash_error'], $_SESSION['flash_success']);
                                 <?php endforeach; ?>
                             </select>
                         </div>
+                        <div class="col-md-2">
+                            <label for="filter-course-type" class="form-label small fw-bold">Course Level</label>
+                            <select name="course_type" id="filter-course-type" class="form-select form-select-sm">
+                                <option value="" <?= $filterCourseType === '' ? 'selected' : '' ?>>All Levels</option>
+                                <option value="Undergraduate" <?= $filterCourseType === 'Undergraduate' ? 'selected' : '' ?>>Undergraduate</option>
+                                <option value="Graduate" <?= $filterCourseType === 'Graduate' ? 'selected' : '' ?>>Graduate</option>
+                            </select>
+                        </div>
                         <div class="col-md-3">
                             <label for="filter-search" class="form-label small fw-bold">Course Name / ID</label>
                             <input type="text" name="search" id="filter-search" class="form-control form-control-sm" placeholder="e.g. CS101, Algorithms" value="<?= htmlspecialchars($filterSearch, ENT_QUOTES, 'UTF-8') ?>">
@@ -371,7 +387,7 @@ unset($_SESSION['flash_error'], $_SESSION['flash_success']);
                         </div>
                         <div class="col-md-4 d-flex gap-2">
                             <button type="submit" class="btn btn-sm btn-primary flex-grow-1">Filter Catalog</button>
-                            <?php if ($filterDept || $filterSearch !== '' || $filterCrn || $filterSection !== null || $filterTimeSlot || $filterInstructor !== '' || ($filterCredits !== '' && $filterCredits != 4) || $filterOpenOnly || (isset($_GET['semester']) && $_GET['semester'] != $selected_sem_id)): ?>
+                            <?php if ($filterDept || $filterCourseType !== '' || $filterSearch !== '' || $filterCrn || $filterSection !== null || $filterTimeSlot || $filterInstructor !== '' || ($filterCredits !== '' && $filterCredits != 4) || $filterOpenOnly || (isset($_GET['semester']) && $_GET['semester'] != $selected_sem_id)): ?>
                                 <a href="register.php?semester=<?= (int)$selected_sem_id ?>" class="btn btn-sm btn-outline-secondary">Reset</a>
                             <?php endif; ?>
                             <a href="master_schedule.php?semester=<?= (int)$selected_sem_id ?>" class="btn btn-sm btn-outline-info">Master Schedule</a>

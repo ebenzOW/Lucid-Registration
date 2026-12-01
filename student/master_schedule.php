@@ -28,18 +28,17 @@ $semesters   = $filterOptions['semesters'];
 $departments = $filterOptions['departments'];
 $timeSlots   = $filterOptions['time_slots'];
 
-// 3. Determine Selected Semester (Default: Fall 2026 = 202608)
+// 3. Determine Selected Semester (Default: active current semester)
+$activeTerms = getActiveSemesters($conn, true);
 $selected_sem_id = isset($_GET['semester']) ? filter_var($_GET['semester'], FILTER_VALIDATE_INT) : null;
 if (!$selected_sem_id) {
-    $selected_sem_id = 202608; // Default to Fall 2026 Current Term
+    $selected_sem_id = $activeTerms['current_id'] ?? $activeTerms['upcoming_id'] ?? (int)($semesters[0]['Semester_ID'] ?? 0);
 }
 
-// Past semester flag: semesters before Fall 2026 (202608) are past semesters
-$is_past_sem = ($selected_sem_id < 202608);
-
 // Fetch semester metadata and registration window status
-$semInfo = getSemesterInfo($conn, $selected_sem_id);
-$semester_name = $semInfo ? ($semInfo['Semester_Name'] . ' ' . $semInfo['Semester_Year']) : "Term " . $selected_sem_id;
+$semInfo = $selected_sem_id ? getSemesterInfo($conn, $selected_sem_id) : null;
+$is_past_sem   = isPastSemester($semInfo);
+$semester_name = $semInfo ? ($semInfo['Semester_Name'] . ' ' . $semInfo['Semester_Year']) : ("Term " . $selected_sem_id);
 $is_reg_open   = $semInfo ? (bool)$semInfo['is_reg_open'] : false;
 
 // 4. Extract Search Filter Inputs (credits defaults to 4)
@@ -132,7 +131,7 @@ $hasActiveFilters = ($filterCrn || $filterDept || $filterCourseType !== '' || $f
                                 <?php foreach ($semesters as $s): ?>
                                     <option value="<?= (int)$s['Semester_ID'] ?>" <?= ($selected_sem_id === (int)$s['Semester_ID']) ? 'selected' : '' ?>>
                                         <?= htmlspecialchars($s['Semester_Name'] . ' ' . $s['Semester_Year'], ENT_QUOTES, 'UTF-8') ?>
-                                        <?= ((int)$s['Semester_ID'] === 202608) ? ' (Current)' : (((int)$s['Semester_ID'] === 202701) ? ' (Registration)' : '') ?>
+                                        <?= ((int)$s['Semester_ID'] === $activeTerms['current_id']) ? ' (Current)' : (((int)$s['Semester_ID'] === $activeTerms['upcoming_id']) ? ' (Registration)' : '') ?>
                                     </option>
                                 <?php endforeach; ?>
                             </select>

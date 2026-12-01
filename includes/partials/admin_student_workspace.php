@@ -30,11 +30,15 @@ $deptName = $studentData['Department_Name'] ?? 'General Academics';
 $holdsCount = count($studentHolds);
 $initials = strtoupper(substr($user['User_FName'] ?? '', 0, 1) . substr($user['User_LName'] ?? '', 0, 1));
 
+$currentSemId  = $currentSemId ?? ($activeTerms['current_id'] ?? null);
+$currentLabel  = $currentLabel ?? ($activeTerms['current_label'] ?? 'Current Term');
+$upcomingLabel = $upcomingLabel ?? ($activeTerms['upcoming_label'] ?? 'Upcoming Term');
+
 $adminNavTabs = [
     'details'    => 'Demographic & Student Details',
     'enrollment' => 'Current & Upcoming Enrollment',
     'grades'     => 'Current Semester Grades',
-    'attendance' => 'Fall 2026 Attendance',
+    'attendance' => $currentLabel . ' Attendance',
     'transcript' => 'Academic Transcript',
     'audit'      => 'Degree Audit Progress',
 ];
@@ -107,8 +111,8 @@ $adminNavTabs = [
     <div class="col-lg-9">
         <?php if ($adminView === 'enrollment'):
             $termSchedules = [
-                ['title' => 'Fall 2026 Enrolled Sections (Current Term)', 'empty' => 'No course sections enrolled for Fall 2026.', 'data' => $fallSchedule],
-                ['title' => 'Spring 2027 Pre-Registration (Upcoming Term)', 'empty' => 'No pre-registered course sections for Spring 2027.', 'data' => $springSchedule],
+                ['title' => $currentLabel . ' Enrolled Sections (Current Term)', 'empty' => 'No course sections enrolled for ' . $currentLabel . '.', 'data' => $fallSchedule],
+                ['title' => $upcomingLabel . ' Pre-Registration (Upcoming Term)', 'empty' => 'No pre-registered course sections for ' . $upcomingLabel . '.', 'data' => $springSchedule],
             ];
         ?>
             <?php foreach ($termSchedules as $termBlock):
@@ -171,11 +175,11 @@ $adminNavTabs = [
         <?php elseif ($adminView === 'grades'): ?>
             <div class="card shadow-sm border-0 mb-4">
                 <div class="card-header bg-white py-3">
-                    <h5 class="mb-0 fw-bold">Current Semester Grades (Fall 2026)</h5>
+                    <h5 class="mb-0 fw-bold">Current Semester Grades (<?= htmlspecialchars($currentLabel, ENT_QUOTES, 'UTF-8') ?>)</h5>
                 </div>
                 <div class="card-body p-0">
                     <?php if (empty($fallSchedule['courses'])): ?>
-                        <div class="p-4 text-center text-muted">No enrolled course sections found for Fall 2026.</div>
+                        <div class="p-4 text-center text-muted">No enrolled course sections found for <?= htmlspecialchars($currentLabel, ENT_QUOTES, 'UTF-8') ?>.</div>
                     <?php else: ?>
                         <div class="table-responsive">
                             <table class="table table-hover table-striped mb-0 align-middle small">
@@ -233,13 +237,13 @@ $adminNavTabs = [
         <?php elseif ($adminView === 'attendance'): ?>
             <div class="mb-4">
                 <div class="d-flex justify-content-between align-items-center mb-3">
-                    <h5 class="mb-0 fw-bold">Fall 2026 Student Attendance Records</h5>
-                    <span class="badge bg-secondary">Term 202608</span>
+                    <h5 class="mb-0 fw-bold"><?= htmlspecialchars($currentLabel, ENT_QUOTES, 'UTF-8') ?> Student Attendance Records</h5>
+                    <span class="badge bg-secondary">Term <?= $currentSemId ? (int)$currentSemId : 'N/A' ?></span>
                 </div>
                 <?php if (empty($attRecords)): ?>
                     <div class="card shadow-sm border-0 p-5 text-center text-muted">
                         <h6>No Attendance Records Found</h6>
-                        <p class="mb-0 small">No attendance sessions recorded for this student in Fall 2026.</p>
+                        <p class="mb-0 small">No attendance sessions recorded for this student in <?= htmlspecialchars($currentLabel, ENT_QUOTES, 'UTF-8') ?>.</p>
                     </div>
                 <?php else: ?>
                     <?php foreach ($attRecords as $cb): ?>

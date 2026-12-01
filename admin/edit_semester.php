@@ -63,7 +63,7 @@ $readOnlyMode = $isPast || ((int)($_SESSION['Security_Level'] ?? 1) < 2);
 
 // Calculate suggested next semester ID if new
 $defaultYear = (int)date('Y') + 1;
-$suggestedID = $defaultYear * 100 + 1; // e.g. 202701
+$suggestedID = $defaultYear * 100 + 1; // e.g. YYYY01
 ?>
 <!DOCTYPE html>
 <html lang="en">
@@ -143,7 +143,7 @@ $suggestedID = $defaultYear * 100 + 1; // e.g. 202701
                             <input type="text" class="form-control font-monospace bg-light" id="semester_id" name="semester_id" 
                                    value="<?= htmlspecialchars((string)($semester['Semester_ID'] ?? $suggestedID)) ?>" 
                                    readonly required>
-                            <div class="form-text small">Auto-generated format: Year + Code (e.g. 202701 for Spring, 202708 for Fall).</div>
+                            <div class="form-text small">Auto-generated format: Year + Code (e.g. YYYY01 for Spring, YYYY08 for Fall).</div>
                         </div>
 
                         <div class="col-md-4">

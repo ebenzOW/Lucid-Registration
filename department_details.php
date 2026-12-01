@@ -68,6 +68,9 @@ if ($departmentId === null || $departmentId === false) {
                         <a class="nav-link active" aria-current="page" href="view_departments.php">Departments</a>
                     </li>
                     <li class="nav-item">
+                        <a class="nav-link" href="master_schedule.php">Master Schedule</a>
+                    </li>
+                    <li class="nav-item">
                         <a class="nav-link btn btn-outline-light btn-sm ms-lg-2 px-3 text-white" href="login.php">Login</a>
                     </li>
                 </ul>

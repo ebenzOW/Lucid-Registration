@@ -18,23 +18,24 @@ $semesters     = $filterOptions['semesters'];
 $departments   = $filterOptions['departments'];
 $timeSlots     = $filterOptions['time_slots'];
 
-// 2. Determine Selected Semester (default to upcoming Spring 2027 if available, else Fall 2026)
-$defaultSemId = 202608;
-foreach ($semesters as $s) {
-    if ((int)$s['Semester_ID'] === 202701) {
-        $defaultSemId = 202701;
-        break;
-    }
+// 2. Determine Selected Semester (supports ?semester=upcoming, ?semester=current, or integer Semester_ID)
+$activeTerms = getActiveSemesters($conn, true);
+$rawSemester = isset($_GET['semester']) ? trim((string)$_GET['semester']) : '';
+if ($rawSemester === 'upcoming') {
+    $selected_sem_id = $activeTerms['upcoming_id'] ?? $activeTerms['current_id'];
+} elseif ($rawSemester === 'current') {
+    $selected_sem_id = $activeTerms['current_id'] ?? $activeTerms['upcoming_id'];
+} else {
+    $parsedSem = filter_var($rawSemester, FILTER_VALIDATE_INT);
+    $selected_sem_id = ($parsedSem && $parsedSem > 0)
+        ? (int)$parsedSem
+        : ($activeTerms['upcoming_id'] ?? $activeTerms['current_id']);
 }
-$selected_sem_id = isset($_GET['semester']) ? filter_var($_GET['semester'], FILTER_VALIDATE_INT) : null;
-if (!$selected_sem_id) {
-    $selected_sem_id = $defaultSemId;
-}
-
-$is_past_sem = ($selected_sem_id < 202608);
+$selected_sem_id = (int)($selected_sem_id ?: ($semesters[0]['Semester_ID'] ?? 0));
 
 // 3. Fetch Semester Metadata
-$semInfo = getSemesterInfo($conn, $selected_sem_id);
+$semInfo = $selected_sem_id ? getSemesterInfo($conn, $selected_sem_id) : null;
+$is_past_sem = isPastSemester($semInfo);
 $semester_name = $semInfo ? ($semInfo['Semester_Name'] . ' ' . $semInfo['Semester_Year']) : ("Term " . $selected_sem_id);
 
 // 4. Extract Search Filter Inputs
@@ -140,7 +141,7 @@ $hasActiveFilters = (
                                 <?php foreach ($semesters as $s): ?>
                                     <option value="<?= (int)$s['Semester_ID'] ?>" <?= ($selected_sem_id === (int)$s['Semester_ID']) ? 'selected' : '' ?>>
                                         <?= htmlspecialchars($s['Semester_Name'] . ' ' . $s['Semester_Year'], ENT_QUOTES, 'UTF-8') ?>
-                                        <?= ((int)$s['Semester_ID'] === 202608) ? ' (Current)' : (((int)$s['Semester_ID'] === 202701) ? ' (Upcoming)' : '') ?>
+                                        <?= ((int)$s['Semester_ID'] === $activeTerms['current_id']) ? ' (Current)' : (((int)$s['Semester_ID'] === $activeTerms['upcoming_id']) ? ' (Upcoming)' : '') ?>
                                     </option>
                                 <?php endforeach; ?>
                             </select>
@@ -276,10 +277,9 @@ $hasActiveFilters = (
                                 </tr>
                             </thead>
                             <tbody>
-                                <?php foreach ($sections as $idx => $sec):
+                                <?php foreach ($sections as $sec):
                                     $availSeats = (int)$sec['Available_seats'];
-                                    $prereqs    = $sec['Prerequisites'] ?? [];
-                                    $modalId    = 'pubSecModal-' . (int)$sec['CRN'] . '-' . $idx;
+                                    $prereqs    = $sec['prerequisites'] ?? [];
                                     $levelBadge = ($sec['Course_Type'] === 'Graduate') ? 'bg-info text-dark' : 'bg-secondary-subtle text-secondary';
                                 ?>
                                     <tr>
@@ -308,60 +308,50 @@ $hasActiveFilters = (
                                         </td>
                                         <td class="text-end">
                                             <button type="button" class="btn btn-outline-primary btn-sm"
-                                                data-bs-toggle="modal" data-bs-target="#<?= $modalId ?>">
+                                                data-bs-toggle="modal" data-bs-target="#pubCourseInfoModal"
+                                                data-crn="<?= (int)$sec['CRN'] ?>"
+                                                data-course-id="<?= htmlspecialchars($sec['Course_ID'], ENT_QUOTES, 'UTF-8') ?>"
+                                                data-course-name="<?= htmlspecialchars($sec['Course_Name'], ENT_QUOTES, 'UTF-8') ?>"
+                                                data-course-type="<?= htmlspecialchars($sec['Course_Type'], ENT_QUOTES, 'UTF-8') ?>"
+                                                data-course-credits="<?= (int)$sec['Course_Credits'] ?>"
+                                                data-course-desc="<?= htmlspecialchars($sec['Course_Description'] ?: 'No course description available.', ENT_QUOTES, 'UTF-8') ?>"
+                                                data-prereqs="<?= htmlspecialchars(json_encode($prereqs), ENT_QUOTES, 'UTF-8') ?>">
                                                 Info
                                             </button>
                                         </td>
                                     </tr>
-
-                                    <!-- Course Details Modal -->
-                                    <div class="modal fade" id="<?= $modalId ?>" tabindex="-1" aria-hidden="true">
-                                        <div class="modal-dialog modal-dialog-centered">
-                                            <div class="modal-content">
-                                                <div class="modal-header">
-                                                    <h3 class="modal-title h5 fw-bold">
-                                                        <?= htmlspecialchars($sec['Course_ID'] . ' — ' . $sec['Course_Name'], ENT_QUOTES, 'UTF-8') ?>
-                                                    </h3>
-                                                    <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
-                                                </div>
-                                                <div class="modal-body">
-                                                    <div class="mb-3 d-flex flex-wrap gap-2">
-                                                        <span class="badge bg-dark">CRN <?= (int)$sec['CRN'] ?></span>
-                                                        <span class="badge <?= $levelBadge ?>"><?= htmlspecialchars($sec['Course_Type'], ENT_QUOTES, 'UTF-8') ?></span>
-                                                        <span class="badge bg-primary"><?= (int)$sec['Course_Credits'] ?> Credits</span>
-                                                    </div>
-                                                    <h4 class="h6 fw-bold">Course Description</h4>
-                                                    <p class="small text-secondary mb-3">
-                                                        <?= htmlspecialchars($sec['Course_Description'] ?: 'No course description available.', ENT_QUOTES, 'UTF-8') ?>
-                                                    </p>
-                                                    <h4 class="h6 fw-bold">Prerequisites</h4>
-                                                    <?php if (empty($prereqs)): ?>
-                                                        <p class="small text-muted mb-0">None required.</p>
-                                                    <?php else: ?>
-                                                        <ul class="small mb-0">
-                                                            <?php foreach ($prereqs as $pr): ?>
-                                                                <li>
-                                                                    <strong><?= htmlspecialchars($pr['Prerequisite_Course_ID'] ?? $pr, ENT_QUOTES, 'UTF-8') ?></strong>
-                                                                    <?php if (!empty($pr['Min_Grade'])): ?>
-                                                                        (Min Grade: <?= htmlspecialchars($pr['Min_Grade'], ENT_QUOTES, 'UTF-8') ?>)
-                                                                    <?php endif; ?>
-                                                                </li>
-                                                            <?php endforeach; ?>
-                                                        </ul>
-                                                    <?php endif; ?>
-                                                </div>
-                                                <div class="modal-footer">
-                                                    <a href="login.php" class="btn btn-primary btn-sm">Log In to Register</a>
-                                                    <button type="button" class="btn btn-outline-secondary btn-sm" data-bs-dismiss="modal">Close</button>
-                                                </div>
-                                            </div>
-                                        </div>
-                                    </div>
                                 <?php endforeach; ?>
                             </tbody>
                         </table>
                     </div>
                 <?php endif; ?>
+            </div>
+        </div>
+
+        <!-- Reusable Public Course Info Modal -->
+        <div class="modal fade" id="pubCourseInfoModal" tabindex="-1" aria-labelledby="pubCourseInfoModalLabel" aria-hidden="true">
+            <div class="modal-dialog modal-dialog-centered">
+                <div class="modal-content">
+                    <div class="modal-header">
+                        <h3 class="modal-title h5 fw-bold" id="pubCourseInfoModalLabel">Course Details</h3>
+                        <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+                    </div>
+                    <div class="modal-body">
+                        <div class="mb-3 d-flex flex-wrap gap-2">
+                            <span class="badge bg-dark" id="pubModalCrn"></span>
+                            <span class="badge bg-secondary-subtle text-secondary" id="pubModalLevel"></span>
+                            <span class="badge bg-primary" id="pubModalCredits"></span>
+                        </div>
+                        <h4 class="h6 fw-bold">Course Description</h4>
+                        <p class="small text-secondary mb-3" id="pubModalDesc" style="white-space: pre-line;"></p>
+                        <h4 class="h6 fw-bold">Prerequisites</h4>
+                        <div id="pubModalPrereqs"></div>
+                    </div>
+                    <div class="modal-footer">
+                        <a href="login.php" class="btn btn-primary btn-sm">Log In to Register</a>
+                        <button type="button" class="btn btn-outline-secondary btn-sm" data-bs-dismiss="modal">Close</button>
+                    </div>
+                </div>
             </div>
         </div>
     </main>
@@ -373,5 +363,64 @@ $hasActiveFilters = (
     </footer>
 
     <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js"></script>
+    <script>
+    document.addEventListener('DOMContentLoaded', function () {
+        const infoModal = document.getElementById('pubCourseInfoModal');
+        if (!infoModal) return;
+
+        infoModal.addEventListener('show.bs.modal', function (event) {
+            const btn = event.relatedTarget;
+            if (!btn) return;
+
+            const crn = btn.getAttribute('data-crn') || '';
+            const courseId = btn.getAttribute('data-course-id') || '';
+            const courseName = btn.getAttribute('data-course-name') || '';
+            const courseType = btn.getAttribute('data-course-type') || '';
+            const credits = btn.getAttribute('data-course-credits') || '0';
+            const desc = btn.getAttribute('data-course-desc') || 'No course description available.';
+
+            let prereqs = [];
+            try {
+                prereqs = JSON.parse(btn.getAttribute('data-prereqs') || '[]');
+            } catch (e) {
+                prereqs = [];
+            }
+
+            document.getElementById('pubCourseInfoModalLabel').textContent = courseId + ' \u2014 ' + courseName;
+            document.getElementById('pubModalCrn').textContent = 'CRN ' + crn;
+
+            const levelEl = document.getElementById('pubModalLevel');
+            levelEl.textContent = courseType;
+            levelEl.className = 'badge ' + (courseType === 'Graduate' ? 'bg-info text-dark' : 'bg-secondary-subtle text-secondary');
+
+            document.getElementById('pubModalCredits').textContent = credits + ' Credits';
+            document.getElementById('pubModalDesc').textContent = desc;
+
+            const prereqContainer = document.getElementById('pubModalPrereqs');
+            prereqContainer.replaceChildren();
+
+            if (Array.isArray(prereqs) && prereqs.length > 0) {
+                const ul = document.createElement('ul');
+                ul.className = 'small mb-0';
+                prereqs.forEach(function (pr) {
+                    const li = document.createElement('li');
+                    const strong = document.createElement('strong');
+                    strong.textContent = pr.Course_ID || '';
+                    li.appendChild(strong);
+                    if (pr.Course_Name) {
+                        li.appendChild(document.createTextNode(' \u2014 ' + pr.Course_Name));
+                    }
+                    ul.appendChild(li);
+                });
+                prereqContainer.appendChild(ul);
+            } else {
+                const p = document.createElement('p');
+                p.className = 'small text-muted mb-0';
+                p.textContent = 'None required.';
+                prereqContainer.appendChild(p);
+            }
+        });
+    });
+    </script>
 </body>
 </html>
