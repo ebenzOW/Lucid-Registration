@@ -26,17 +26,22 @@ if ($crn <= 0) {
     exit;
 }
 
-// Verify section belongs to logged-in faculty and is Current Semester (202608)
-$secStmt = $conn->prepare("
-    SELECT cs.CRN, cs.Semester_ID, ir.Date_Of_Midterm_Grade_Recording, ir.Date_Of_Final_Grades_Recording
-    FROM COURSE_SECTIONS cs
-    JOIN INFORMATION_RELATION ir ON cs.Semester_ID = ir.Semester_ID
-    WHERE cs.CRN = ? AND cs.Faculty_ID = ? AND cs.Semester_ID = 202608
-");
-$secStmt->bind_param("ii", $crn, $faculty_id);
-$secStmt->execute();
-$sec = $secStmt->get_result()->fetch_assoc();
-$secStmt->close();
+$currentSemId = getCurrentSemesterId($conn);
+
+// Verify section belongs to logged-in faculty and is Current Semester
+$sec = null;
+if ($currentSemId !== null) {
+    $secStmt = $conn->prepare("
+        SELECT cs.CRN, cs.Semester_ID, ir.Date_Of_Midterm_Grade_Recording, ir.Date_Of_Final_Grades_Recording
+        FROM COURSE_SECTIONS cs
+        JOIN INFORMATION_RELATION ir ON cs.Semester_ID = ir.Semester_ID
+        WHERE cs.CRN = ? AND cs.Faculty_ID = ? AND cs.Semester_ID = ?
+    ");
+    $secStmt->bind_param("iii", $crn, $faculty_id, $currentSemId);
+    $secStmt->execute();
+    $sec = $secStmt->get_result()->fetch_assoc();
+    $secStmt->close();
+}
 
 if (!$sec) {
     $_SESSION['error_message'] = "Unauthorized or section not eligible for grading/attendance.";

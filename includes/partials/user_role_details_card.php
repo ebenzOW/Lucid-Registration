@@ -83,8 +83,8 @@ $cardTitle = match ($target_type) {
                         <tr>
                             <th class="text-muted">Teaching Load:</th>
                             <td>
-                                Fall 2026: <strong><?= (int)$facultyData['fall_load'] ?></strong> sections &bull;
-                                Spring 2027: <strong><?= (int)$facultyData['spring_load'] ?></strong> sections
+                                <?= htmlspecialchars($facultyData['current_label'] ?? 'Current Term', ENT_QUOTES, 'UTF-8') ?>: <strong><?= (int)($facultyData['current_load'] ?? $facultyData['fall_load'] ?? 0) ?></strong> sections &bull;
+                                <?= htmlspecialchars($facultyData['upcoming_label'] ?? 'Upcoming Term', ENT_QUOTES, 'UTF-8') ?>: <strong><?= (int)($facultyData['upcoming_load'] ?? $facultyData['spring_load'] ?? 0) ?></strong> sections
                             </td>
                         </tr>
                         <tr>

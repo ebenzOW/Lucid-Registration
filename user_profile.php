@@ -79,6 +79,12 @@ $rootPrefix = '';
 $validAdminViews = ['details', 'enrollment', 'grades', 'attendance', 'transcript', 'audit'];
 $adminView = (isset($_GET['view']) && in_array($_GET['view'], $validAdminViews, true)) ? $_GET['view'] : 'details';
 
+$activeTerms   = getActiveSemesters($conn, true);
+$currentSemId  = $activeTerms['current_id'];
+$upcomingSemId = $activeTerms['upcoming_id'];
+$currentLabel  = $activeTerms['current_label'];
+$upcomingLabel = $activeTerms['upcoming_label'];
+
 // 3. Load Role-Specific Profile & Tab Payloads
 $studentData      = null;
 $facultyData      = null;
@@ -101,10 +107,10 @@ if ($target_type === 'Student') {
     if ($viewer_type === 'Admin') {
         $studentHolds = $studentData['holds'] ?? getStudentHolds($conn, $target_id);
         if (in_array($adminView, ['enrollment', 'grades'], true)) {
-            $fallSchedule = getStudentScheduleBySemester($conn, $target_id, 202608);
-            $springSchedule = getStudentScheduleBySemester($conn, $target_id, 202701);
+            $fallSchedule   = $currentSemId ? getStudentScheduleBySemester($conn, $target_id, $currentSemId) : ['courses' => [], 'total_credits' => 0];
+            $springSchedule = $upcomingSemId ? getStudentScheduleBySemester($conn, $target_id, $upcomingSemId) : ['courses' => [], 'total_credits' => 0];
         } elseif ($adminView === 'attendance') {
-            $attRecords = getStudentAttendanceRecords($conn, $target_id, 202608);
+            $attRecords = $currentSemId ? getStudentAttendanceRecords($conn, $target_id, $currentSemId) : [];
         } elseif ($adminView === 'transcript') {
             $transcriptData = getStudentTranscriptData($conn, $target_id);
         } elseif ($adminView === 'audit') {
@@ -138,31 +144,6 @@ if ($target_type === 'Student') {
         'status'    => 'Full-Time Staff Member',
         'clearance' => 'Anonymized Institutional Academic Records Clearance',
     ];
-}
-
-
-$validAdminViews = ['details', 'enrollment', 'grades', 'attendance', 'transcript', 'audit'];
-$adminView = isset($_GET['view']) && in_array($_GET['view'], $validAdminViews, true) ? $_GET['view'] : 'details';
-
-$fallSchedule = null;
-$springSchedule = null;
-$attRecords = null;
-$transcriptData = null;
-$auditData = null;
-$studentHolds = [];
-
-if ($target_type === 'Student' && $viewer_type === 'Admin') {
-    $studentHolds = getStudentHolds($conn, $target_id);
-    if (in_array($adminView, ['enrollment', 'grades'])) {
-        $fallSchedule = getStudentScheduleBySemester($conn, $target_id, 202608);
-        $springSchedule = getStudentScheduleBySemester($conn, $target_id, 202701);
-    } elseif ($adminView === 'attendance') {
-        $attRecords = getStudentAttendanceRecords($conn, $target_id, 202608);
-    } elseif ($adminView === 'transcript') {
-        $transcriptData = getStudentTranscriptData($conn, $target_id);
-    } elseif ($adminView === 'audit') {
-        $auditData = getDegreeAuditData($conn, $target_id);
-    }
 }
 
 // Determine Dashboard Return URL

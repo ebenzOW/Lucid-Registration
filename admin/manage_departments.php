@@ -33,7 +33,8 @@ try {
                d.Department_Phone, d.Office_ID, d.Chair_ID,
                (SELECT COUNT(*) FROM MAJORS m WHERE m.Department_ID = d.Department_ID) AS Major_Count,
                (SELECT COUNT(*) FROM MINORS n WHERE n.Department_ID = d.Department_ID) AS Minor_Count,
-               (SELECT COUNT(*) FROM COURSES c WHERE c.Department_ID = d.Department_ID) AS Course_Count
+               (SELECT COUNT(*) FROM COURSES c WHERE c.Department_ID = d.Department_ID) AS Course_Count,
+               (SELECT COUNT(*) FROM DEPARTMENT_ROSTER dr WHERE dr.Department_ID = d.Department_ID) AS Roster_Count
         FROM DEPARTMENT d
         ORDER BY d.Department_Name ASC, d.Department_ID ASC
     ");
@@ -54,15 +55,38 @@ try {
         $offices = $officeStmt->get_result()->fetch_all(MYSQLI_ASSOC);
         $officeStmt->close();
 
-        $chairStmt = $conn->prepare("
-            SELECT f.Faculty_ID, u.User_FName, u.User_LName
-            FROM FACULTY f
+        // Build per-department roster map so Chair selection is strictly limited to eligible Full-Time roster faculty.
+        $rosterMapStmt = $conn->prepare("
+            SELECT dr.Department_ID, f.Faculty_ID, f.Faculty_Type, ftf.Faculty_ID AS FT_ID,
+                   u.User_FName, u.User_LName,
+                   other_d.Department_Name AS Other_Chair_Dept
+            FROM DEPARTMENT_ROSTER dr
+            JOIN FACULTY f ON dr.Faculty_ID = f.Faculty_ID
+            LEFT JOIN FULL_TIME_FACULTY ftf ON f.Faculty_ID = ftf.Faculty_ID
             JOIN `USER` u ON f.Faculty_ID = u.User_ID
+            LEFT JOIN DEPARTMENT other_d
+                ON other_d.Chair_ID = f.Faculty_ID AND other_d.Department_ID <> dr.Department_ID
             ORDER BY u.User_LName ASC, u.User_FName ASC
         ");
-        $chairStmt->execute();
-        $chairs = $chairStmt->get_result()->fetch_all(MYSQLI_ASSOC);
-        $chairStmt->close();
+        $rosterMapStmt->execute();
+        $deptRosterMap = [];
+        foreach ($rosterMapStmt->get_result()->fetch_all(MYSQLI_ASSOC) as $rRow) {
+            $isFT = (strcasecmp((string)$rRow['Faculty_Type'], 'Full-Time') === 0 && $rRow['FT_ID'] !== null);
+            $otherDept = $rRow['Other_Chair_Dept'] ?? null;
+            $eligible = ($isFT && empty($otherDept));
+            $label = $rRow['User_FName'] . ' ' . $rRow['User_LName'];
+            if (!$isFT) {
+                $label .= ' (Part-Time - Ineligible)';
+            } elseif (!empty($otherDept)) {
+                $label .= ' (Chair of ' . $otherDept . ' - Ineligible)';
+            }
+            $deptRosterMap[(int)$rRow['Department_ID']][] = [
+                'id'       => (int)$rRow['Faculty_ID'],
+                'name'     => $label,
+                'eligible' => $eligible,
+            ];
+        }
+        $rosterMapStmt->close();
     }
 } catch (Throwable $e) {
     error_log('Manage departments error: ' . $e->getMessage());
@@ -123,7 +147,8 @@ try {
                                 <div class="small text-secondary mb-3">
                                     <?= (int)$department['Major_Count'] ?> majors &middot;
                                     <?= (int)$department['Minor_Count'] ?> minors &middot;
-                                    <?= (int)$department['Course_Count'] ?> courses
+                                    <?= (int)$department['Course_Count'] ?> courses &middot;
+                                    <?= (int)$department['Roster_Count'] ?> faculty
                                 </div>
                                 <div class="d-flex gap-2 mt-auto">
                                     <a href="admin_department_details.php?department_id=<?= (int)$department['Department_ID'] ?>" class="btn btn-outline-primary btn-sm">View Details</a>
@@ -190,15 +215,11 @@ try {
                                     </select>
                                 </div>
                                 <div class="col-md-6">
-                                    <label for="department-chair" class="form-label">Department Chair (optional)</label>
+                                    <label for="department-chair" class="form-label">Department Chair (roster members only)</label>
                                     <select id="department-chair" name="chair_id" class="form-select">
                                         <option value="">No chair assigned</option>
-                                        <?php foreach ($chairs as $chair): ?>
-                                            <option value="<?= (int)$chair['Faculty_ID'] ?>">
-                                                <?= escapeHtml($chair['User_FName'] . ' ' . $chair['User_LName']) ?>
-                                            </option>
-                                        <?php endforeach; ?>
                                     </select>
+                                    <div id="department-chair-help" class="form-text">Only faculty assigned to this department's roster can be appointed as Chair.</div>
                                 </div>
                             </div>
                         </div>
@@ -249,6 +270,32 @@ try {
     <?php if ($canWrite && !$errorMessage): ?>
         <script>
             // Reuse the same Bootstrap popup for creating and editing departments.
+            const deptRosterMap = <?= json_encode($deptRosterMap ?? [], JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT) ?>;
+
+            function populateChairSelect(deptId, selectedChairId) {
+                const chairSelect = document.getElementById('department-chair');
+                const chairHelp = document.getElementById('department-chair-help');
+                chairSelect.innerHTML = '<option value="">No chair assigned</option>';
+                if (!deptId) {
+                    chairSelect.disabled = true;
+                    chairHelp.textContent = 'Save the department first, then add faculty via its Department Roster card before assigning a Chair.';
+                    return;
+                }
+                const roster = deptRosterMap[deptId] || [];
+                chairSelect.disabled = false;
+                roster.forEach(function (member) {
+                    const opt = document.createElement('option');
+                    opt.value = String(member.id);
+                    opt.textContent = member.name;
+                    opt.disabled = !member.eligible;
+                    chairSelect.appendChild(opt);
+                });
+                chairSelect.value = (selectedChairId && selectedChairId !== '0') ? String(selectedChairId) : '';
+                chairHelp.textContent = roster.length
+                    ? 'Only Full-Time faculty on this department\u2019s roster who do not chair another department are eligible.'
+                    : 'No faculty are on this department\u2019s roster yet. Open the department details page to assign faculty first.';
+            }
+
             const departmentModal = document.getElementById('departmentFormModal');
             departmentModal.addEventListener('show.bs.modal', function (event) {
                 const button = event.relatedTarget;
@@ -267,7 +314,9 @@ try {
                     document.getElementById('department-email').value = button.dataset.email;
                     document.getElementById('department-phone').value = button.dataset.phone;
                     document.getElementById('department-office').value = button.dataset.officeId || '';
-                    document.getElementById('department-chair').value = button.dataset.chairId === '0' ? '' : button.dataset.chairId;
+                    populateChairSelect(button.dataset.departmentId, button.dataset.chairId);
+                } else {
+                    populateChairSelect(null, '');
                 }
             });
 

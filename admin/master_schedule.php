@@ -22,34 +22,24 @@ $semesters   = $filterOptions['semesters'];
 $departments = $filterOptions['departments'];
 $timeSlots   = $filterOptions['time_slots'];
 
-// 2. Resolve Selected Semester (Default: Fall 2026 = 202608)
+// 2. Resolve Selected Semester (Default: Active Current Semester)
+$activeTerms = getActiveSemesters($conn, true);
 $selected_sem_id = isset($_GET['semester']) ? filter_var($_GET['semester'], FILTER_VALIDATE_INT) : null;
 if (!$selected_sem_id) {
-    $selected_sem_id = 202608;
+    $selected_sem_id = $activeTerms['current_id'] ?? $activeTerms['upcoming_id'] ?? (int)($semesters[0]['Semester_ID'] ?? 0);
 }
 
-$is_past_sem = ($selected_sem_id < 202608);
-
 // 3. Fetch Semester Metadata & Academic Deadlines
-$semStmt = $conn->prepare("
-    SELECT s.Semester_ID, s.Semester_Name, s.Semester_Year, s.Start_Date, s.End_Date,
-           ir.Last_Day_Of_Registration, ir.Last_Day_Of_Dropping_Course,
-           ir.Date_Of_Midterm_Grade_Recording, ir.Date_Of_Final_Grades_Recording
-    FROM SEMESTER s
-    LEFT JOIN INFORMATION_RELATION ir ON s.Semester_ID = ir.Semester_ID
-    WHERE s.Semester_ID = ?
-");
-$semStmt->bind_param("i", $selected_sem_id);
-$semStmt->execute();
-$semMeta = $semStmt->get_result()->fetch_assoc();
-$semStmt->close();
+$semMeta = $selected_sem_id ? getSemesterInfo($conn, $selected_sem_id) : null;
+$is_past_sem = isPastSemester($semMeta);
 
-$semester_display = $semMeta ? ($semMeta['Semester_Name'] . ' ' . $semMeta['Semester_Year']) : "Term " . $selected_sem_id;
+$semester_display = $semMeta ? ($semMeta['Semester_Name'] . ' ' . $semMeta['Semester_Year']) : ("Term " . $selected_sem_id);
 
-if ($selected_sem_id == 202608) {
+$semClass = classifySemester($semMeta, $activeTerms['current_id']);
+if ($semClass === 'Current') {
     $termClassification = 'Current Term';
     $termBadgeClass = 'bg-success';
-} elseif ($selected_sem_id > 202608) {
+} elseif ($semClass === 'Upcoming') {
     $termClassification = 'Upcoming Term';
     $termBadgeClass = 'bg-primary';
 } else {
@@ -60,6 +50,7 @@ if ($selected_sem_id == 202608) {
 // 4. Extract Filter Query Parameters
 $filterCrn        = isset($_GET['crn']) ? filter_var($_GET['crn'], FILTER_VALIDATE_INT) : null;
 $filterDept       = isset($_GET['dept']) ? filter_var($_GET['dept'], FILTER_VALIDATE_INT) : null;
+$filterCourseType = isset($_GET['course_type']) && in_array($_GET['course_type'], ['Undergraduate', 'Graduate'], true) ? $_GET['course_type'] : '';
 $filterSearch     = isset($_GET['search']) ? trim($_GET['search']) : '';
 $filterSection    = (isset($_GET['section']) && trim($_GET['section']) !== '') ? trim($_GET['section']) : null;
 $filterTimeSlot   = isset($_GET['time_slot_id']) ? filter_var($_GET['time_slot_id'], FILTER_VALIDATE_INT) : null;
@@ -73,6 +64,7 @@ $searchFilters = [
     'semester_id'       => $selected_sem_id,
     'crn'               => $filterCrn,
     'dept'              => $filterDept,
+    'course_type'       => $filterCourseType,
     'search'            => $filterSearch,
     'section'           => $filterSection,
     'time_slot_id'      => $filterTimeSlot,
@@ -100,7 +92,7 @@ if ($roster_crn) {
                c.Course_Name, c.Course_Credits, dept.Department_Name,
                ts.Time_Slot_Day, p.Start_Time, p.End_Time,
                b.Building_Name, r.Room_NO,
-               s.Semester_Name, s.Semester_Year,
+               s.Semester_Name, s.Semester_Year, s.End_Date,
                COALESCE(CONCAT(u_fac.User_FName, ' ', u_fac.User_LName), 'Staff') AS Instructor_Name
         FROM COURSE_SECTIONS cs
         JOIN COURSES c ON cs.Course_ID = c.Course_ID
@@ -135,7 +127,7 @@ if ($attendance_crn) {
                c.Course_Name, c.Course_Credits, dept.Department_Name,
                ts.Time_Slot_Day, p.Start_Time, p.End_Time,
                b.Building_Name, r.Room_NO,
-               s.Semester_Name, s.Semester_Year,
+               s.Semester_Name, s.Semester_Year, s.End_Date,
                COALESCE(CONCAT(u_fac.User_FName, ' ', u_fac.User_LName), 'Staff') AS Instructor_Name
         FROM COURSE_SECTIONS cs
         JOIN COURSES c ON cs.Course_ID = c.Course_ID
@@ -257,14 +249,8 @@ if ($attendance_crn) {
                             <select name="semester" id="filter_semester" class="form-select">
                                 <?php foreach ($semesters as $sem):
                                     $semId = (int)$sem['Semester_ID'];
-                                    $semLabel = $sem['Semester_Name'] . ' ' . $sem['Semester_Year'];
-                                    if ($semId == 202608) {
-                                        $semLabel .= ' (Current)';
-                                    } elseif ($semId > 202608) {
-                                        $semLabel .= ' (Upcoming)';
-                                    } else {
-                                        $semLabel .= ' (Past)';
-                                    }
+                                    $semLabel = $sem['Semester_Name'] . ' ' . $sem['Semester_Year']
+                                        . ' (' . classifySemester($sem, $activeTerms['current_id']) . ')';
                                 ?>
                                     <option value="<?= $semId ?>" <?= $semId === (int)$selected_sem_id ? 'selected' : '' ?>>
                                         <?= htmlspecialchars($semLabel, ENT_QUOTES, 'UTF-8') ?>
@@ -355,8 +341,18 @@ if ($attendance_crn) {
                             </select>
                         </div>
 
+                        <!-- 10b. Course Level (Grad vs Undergrad) -->
+                        <div class="col-md-2">
+                            <label for="filter_course_type" class="form-label fw-semibold small text-muted">Course Level</label>
+                            <select name="course_type" id="filter_course_type" class="form-select">
+                                <option value="" <?= $filterCourseType === '' ? 'selected' : '' ?>>All Levels</option>
+                                <option value="Undergraduate" <?= $filterCourseType === 'Undergraduate' ? 'selected' : '' ?>>Undergraduate</option>
+                                <option value="Graduate" <?= $filterCourseType === 'Graduate' ? 'selected' : '' ?>>Graduate</option>
+                            </select>
+                        </div>
+
                         <!-- 11. Open Seats Only & Filter Actions -->
-                        <div class="col-md-10 d-flex align-items-end justify-content-between flex-wrap gap-2">
+                        <div class="col-md-8 d-flex align-items-end justify-content-between flex-wrap gap-2">
                             <div class="form-check">
                                 <input class="form-check-input" type="checkbox" name="open_only" value="1" id="filter_open_only" <?= $filterOpenOnly ? 'checked' : '' ?>>
                                 <label class="form-check-label fw-semibold text-secondary" for="filter_open_only">
@@ -545,7 +541,7 @@ if ($attendance_crn) {
                             <p class="small mb-0">No student enrollment records found for section CRN <?= (int)$rosterSection['CRN'] ?>.</p>
                         </div>
                     <?php else: 
-                        $isPastRoster = ((int)($rosterSection['Semester_ID'] ?? 202608) < 202608) || (($rosterSection['Status'] ?? '') === 'Past');
+                        $isPastRoster = isPastSemester($rosterSection) || (($rosterSection['Status'] ?? '') === 'Past');
                     ?>
                         <div class="table-responsive">
                             <table class="table table-hover table-striped mb-0 align-middle">

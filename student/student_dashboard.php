@@ -43,18 +43,32 @@ $total_credits = $transcript['total_credits'];
 $holds = getStudentHolds($conn, $student_id);
 $has_active_holds = !empty($holds);
 
-// 5. Fetch Enrolled Schedules for Current (Fall 2026) and Next (Spring 2027) Terms
-$fallSchedule   = getStudentScheduleBySemester($conn, $student_id, 202608);
-$springSchedule = getStudentScheduleBySemester($conn, $student_id, 202701);
+// 5. Resolve Current & Upcoming Active Semesters (Fall / Spring)
+$activeTerms   = getActiveSemesters($conn, true);
+$currentSemId  = $activeTerms['current_id'];
+$upcomingSemId = $activeTerms['upcoming_id'];
+$currentLabel  = $activeTerms['current_label'];
+$upcomingLabel = $activeTerms['upcoming_label'];
+
+$fallInfo   = $activeTerms['current'];
+$springInfo = $activeTerms['upcoming'];
+
+// 6. Fetch Enrolled Schedules for Current and Upcoming Terms
+$fallSchedule   = $currentSemId ? getStudentScheduleBySemester($conn, $student_id, $currentSemId) : ['courses' => [], 'total_credits' => 0];
+$springSchedule = $upcomingSemId ? getStudentScheduleBySemester($conn, $student_id, $upcomingSemId) : ['courses' => [], 'total_credits' => 0];
 
 $fallCourses   = $fallSchedule['courses'];
 $fallCredits   = $fallSchedule['total_credits'];
 $springCourses = $springSchedule['courses'];
 $springCredits = $springSchedule['total_credits'];
 
-// 6. Fetch Dual-Semester Metadata (Fall 2026 & Spring 2027)
-$fallInfo   = getSemesterInfo($conn, 202608);
-$springInfo = getSemesterInfo($conn, 202701);
+$yearParts = array_unique(array_filter([
+    $fallInfo['Semester_Year'] ?? null,
+    $springInfo['Semester_Year'] ?? null,
+]));
+$acadYearLabel = count($yearParts) >= 2
+    ? ('Academic Year ' . min($yearParts) . ' &ndash; ' . max($yearParts))
+    : (count($yearParts) === 1 ? ('Academic Year ' . $yearParts[0]) : 'Academic Calendar');
 
 function formatSemDate(?string $d): string {
     if (empty($d) || $d === '0000-00-00') {
@@ -145,8 +159,8 @@ function formatSemDate(?string $d): string {
                         </div>
                     </div>
                     <div class="col-lg-4 text-lg-end mt-3 mt-lg-0 d-flex flex-wrap flex-lg-column gap-2 justify-content-lg-center">
-                        <a href="register.php?semester=202701" class="btn btn-primary px-3 py-2 text-nowrap shadow-sm">
-                            <i class="bi bi-pencil-square me-1"></i> Spring 2027 Registration &rarr;
+                        <a href="register.php<?= $upcomingSemId ? '?semester=' . (int)$upcomingSemId : '' ?>" class="btn btn-primary px-3 py-2 text-nowrap shadow-sm">
+                            <i class="bi bi-pencil-square me-1"></i> <?= escapeHtml($upcomingLabel) ?> Registration &rarr;
                         </a>
                         <a href="majors_minors.php" class="btn btn-outline-primary px-3 py-2 text-nowrap shadow-sm">
                             <i class="bi bi-mortarboard me-1"></i> Declare / View Majors &amp; Minors &rarr;
@@ -179,7 +193,7 @@ function formatSemDate(?string $d): string {
             <div class="col-sm-6 col-lg-3">
                 <div class="card shadow-sm h-100 border-0">
                     <div class="card-body">
-                        <div class="text-muted small text-uppercase fw-semibold">Fall 2026 (Current)</div>
+                        <div class="text-muted small text-uppercase fw-semibold"><?= escapeHtml($currentLabel) ?> (Current)</div>
                         <div class="fs-2 fw-bold text-primary my-1"><?= count($fallCourses) ?> Courses</div>
                         <div class="small text-muted"><?= (int)$fallCredits ?> credits in progress</div>
                     </div>
@@ -188,7 +202,7 @@ function formatSemDate(?string $d): string {
             <div class="col-sm-6 col-lg-3">
                 <div class="card shadow-sm h-100 border-0">
                     <div class="card-body">
-                        <div class="text-muted small text-uppercase fw-semibold">Spring 2027 (Next)</div>
+                        <div class="text-muted small text-uppercase fw-semibold"><?= escapeHtml($upcomingLabel) ?> (Next)</div>
                         <div class="fs-2 fw-bold text-success my-1"><?= count($springCourses) ?> Registered</div>
                         <div class="small text-muted"><?= (int)$springCredits ?> credits scheduled</div>
                     </div>
@@ -202,18 +216,18 @@ function formatSemDate(?string $d): string {
                 <h5 class="card-title mb-0 fw-bold">
                     <i class="bi bi-calendar3 me-2 text-primary"></i>Dual-Semester Academic Deadlines &amp; Calendar
                 </h5>
-                <span class="badge bg-secondary">Academic Year 2026 &ndash; 2027</span>
+                <span class="badge bg-secondary"><?= $acadYearLabel ?></span>
             </div>
             <div class="card-body p-4">
                 <div class="row g-4">
-                    <!-- Fall 2026 Term Column -->
+                    <!-- Current Term Column -->
                     <div class="col-lg-6">
                         <div class="border rounded p-3 h-100 bg-white shadow-sm">
                             <div class="d-flex justify-content-between align-items-center mb-3 pb-2 border-bottom">
                                 <h6 class="fw-bold text-dark mb-0">
-                                    <i class="bi bi-calendar-event me-2 text-primary"></i>Fall 2026 (Current Term)
+                                    <i class="bi bi-calendar-event me-2 text-primary"></i><?= escapeHtml($currentLabel) ?> (Current Term)
                                 </h6>
-                                <span class="badge bg-primary">Term ID: 202608</span>
+                                <span class="badge bg-primary">Term ID: <?= $currentSemId ? (int)$currentSemId : 'N/A' ?></span>
                             </div>
                             <?php if ($fallInfo): ?>
                                 <ul class="list-group list-group-flush small">
@@ -255,19 +269,19 @@ function formatSemDate(?string $d): string {
                                     </li>
                                 </ul>
                             <?php else: ?>
-                                <p class="text-muted small mb-0">Fall 2026 semester calendar data unavailable.</p>
+                                <p class="text-muted small mb-0"><?= escapeHtml($currentLabel) ?> semester calendar data unavailable.</p>
                             <?php endif; ?>
                         </div>
                     </div>
 
-                    <!-- Spring 2027 Term Column -->
+                    <!-- Upcoming Term Column -->
                     <div class="col-lg-6">
                         <div class="border rounded p-3 h-100 bg-white shadow-sm">
                             <div class="d-flex justify-content-between align-items-center mb-3 pb-2 border-bottom">
                                 <h6 class="fw-bold text-dark mb-0">
-                                    <i class="bi bi-calendar-check me-2 text-success"></i>Spring 2027 (Upcoming Term)
+                                    <i class="bi bi-calendar-check me-2 text-success"></i><?= escapeHtml($upcomingLabel) ?> (Upcoming Term)
                                 </h6>
-                                <span class="badge bg-success">Term ID: 202701</span>
+                                <span class="badge bg-success">Term ID: <?= $upcomingSemId ? (int)$upcomingSemId : 'N/A' ?></span>
                             </div>
                             <?php if ($springInfo): ?>
                                 <ul class="list-group list-group-flush small">
@@ -309,7 +323,7 @@ function formatSemDate(?string $d): string {
                                     </li>
                                 </ul>
                             <?php else: ?>
-                                <p class="text-muted small mb-0">Spring 2027 semester calendar data unavailable.</p>
+                                <p class="text-muted small mb-0"><?= escapeHtml($upcomingLabel) ?> semester calendar data unavailable.</p>
                             <?php endif; ?>
                         </div>
                     </div>
@@ -331,9 +345,9 @@ function formatSemDate(?string $d): string {
                             <span class="badge text-bg-primary">Fall &bull; Spring</span>
                         </div>
                         <p class="card-text text-secondary small flex-grow-1">
-                            View your weekly class schedule, meeting times, building/room locations, and instructors for Fall 2026 and Spring 2027.
+                            View your weekly class schedule, meeting times, building/room locations, and instructors for <?= escapeHtml($currentLabel) ?> and <?= escapeHtml($upcomingLabel) ?>.
                         </p>
-                        <a href="schedule.php" class="btn btn-outline-primary btn-sm mt-2">
+                        <a href="schedule.php<?= $currentSemId ? '?semester=' . (int)$currentSemId : '' ?>" class="btn btn-outline-primary btn-sm mt-2">
                             View My Schedule &rarr;
                         </a>
                     </div>
@@ -368,12 +382,12 @@ function formatSemDate(?string $d): string {
                             <h5 class="card-title fw-bold mb-0">
                                 <i class="bi bi-pencil-square me-1 text-success"></i>Register / Add-Drop
                             </h5>
-                            <span class="badge bg-success">Spring 2027</span>
+                            <span class="badge bg-success"><?= escapeHtml($upcomingLabel) ?></span>
                         </div>
                         <p class="card-text text-secondary small flex-grow-1">
-                            Register for Spring 2027 courses, browse open catalog sections, monitor credit caps, and drop registered sections.
+                            Register for <?= escapeHtml($upcomingLabel) ?> courses, browse open catalog sections, monitor credit caps, and drop registered sections.
                         </p>
-                        <a href="register.php?semester=202701" class="btn btn-outline-success btn-sm mt-2">
+                        <a href="register.php<?= $upcomingSemId ? '?semester=' . (int)$upcomingSemId : '' ?>" class="btn btn-outline-success btn-sm mt-2">
                             Add / Drop Classes &rarr;
                         </a>
                     </div>

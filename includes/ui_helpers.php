@@ -255,22 +255,17 @@ function renderFacultyNavbar(mysqli $conn, int $faculty_id, string $activePage =
             <div class="collapse navbar-collapse" id="facultyNav">
                 <ul class="navbar-nav me-auto mb-2 mb-lg-0">
                     <li class="nav-item">
-                        <a class="nav-link{$dashActiveClass}"{$dashAria} href="faculty_dashboard.php">Dashboard &amp; Current Sections</a>
+                        <a class="nav-link text-nowrap{$dashActiveClass}"{$dashAria} href="faculty_dashboard.php">Dashboard &amp; Current Sections</a>
+                    </li>
+                    <li class="nav-item">
+                        <a class="nav-link text-nowrap{$adviseesActiveClass}"{$adviseesAria} href="view_advisees.php">View Advisees</a>
                     </li>
                     <li class="nav-item">
                         <a class="nav-link text-nowrap{$profActiveClass}"{$profAria} href="../user_profile.php?user_id={$escapedFacultyId}">My Profile</a>
                     </li>
                     <li class="nav-item">
-
-                        <a class="nav-link{$adviseesActiveClass}"{$adviseesAria} href="view_advisees.php">View Advisees</a>
-                    </li>
-                    <li class="nav-item">
-                        <a class="nav-link{$profActiveClass}"{$profAria} href="../user_profile.php?user_id={$escapedFacultyId}">My Profile</a>
-                    </li>
-                    <li class="nav-item">
                         <a class="nav-link text-nowrap{$reqActiveClass}"{$reqAria} href="profile_requests.php">Profile Requests</a>
                     </li>
-
                 </ul>
                 <div class="d-flex align-items-center gap-3">
                     <span class="text-nowrap">{$profileHtml}</span>

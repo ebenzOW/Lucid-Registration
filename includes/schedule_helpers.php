@@ -4,6 +4,128 @@
  */
 
 /**
+ * Resolve the current and upcoming semesters dynamically from SEMESTER and INFORMATION_RELATION.
+ */
+function getActiveSemesters(mysqli $conn, bool $majorTermsOnly = true): array {
+    static $cache = [];
+    $cacheKey = (int)$majorTermsOnly;
+    if (isset($cache[$cacheKey])) {
+        return $cache[$cacheKey];
+    }
+
+    $useMajorFilter = false;
+    if ($majorTermsOnly) {
+        $chkStmt = $conn->prepare("SELECT 1 FROM SEMESTER WHERE Semester_Name IN ('Fall', 'Spring') LIMIT 1");
+        $chkStmt->execute();
+        $useMajorFilter = (bool)$chkStmt->get_result()->fetch_row();
+        $chkStmt->close();
+    }
+
+    $majorWhere = $useMajorFilter ? "s.Semester_Name IN ('Fall', 'Spring')" : "1 = 1";
+    $baseSelect = "
+        SELECT s.Semester_ID, s.Semester_Name, s.Semester_Year, s.Start_Date, s.End_Date,
+               ir.Last_Day_Of_Registration, ir.Last_Day_Of_Dropping_Course,
+               ir.Date_Of_Midterm_Grade_Recording, ir.Date_Of_Final_Grades_Recording,
+               (CURRENT_DATE() <= ir.Last_Day_Of_Registration) AS is_reg_open,
+               (CURRENT_DATE() <= ir.Last_Day_Of_Dropping_Course) AS is_drop_open
+        FROM SEMESTER s
+        LEFT JOIN INFORMATION_RELATION ir ON s.Semester_ID = ir.Semester_ID
+    ";
+
+    // 1. Term currently in progress
+    $curStmt = $conn->prepare($baseSelect . " WHERE {$majorWhere} AND s.Start_Date <= CURRENT_DATE() AND s.End_Date >= CURRENT_DATE() ORDER BY s.Start_Date DESC LIMIT 1");
+    $curStmt->execute();
+    $current = $curStmt->get_result()->fetch_assoc() ?: null;
+    $curStmt->close();
+
+    // 2. Fallback: most recently started term (e.g. between terms)
+    if (!$current) {
+        $prevStmt = $conn->prepare($baseSelect . " WHERE {$majorWhere} AND s.Start_Date <= CURRENT_DATE() ORDER BY s.Start_Date DESC LIMIT 1");
+        $prevStmt->execute();
+        $current = $prevStmt->get_result()->fetch_assoc() ?: null;
+        $prevStmt->close();
+    }
+
+    // 3. Fallback: earliest term if all configured terms are in the future
+    if (!$current) {
+        $futStmt = $conn->prepare($baseSelect . " WHERE {$majorWhere} ORDER BY s.Start_Date ASC LIMIT 1");
+        $futStmt->execute();
+        $current = $futStmt->get_result()->fetch_assoc() ?: null;
+        $futStmt->close();
+    }
+
+    // Resolve next chronological term after $current
+    $upcoming = null;
+    if ($current && !empty($current['Start_Date'])) {
+        $upcStmt = $conn->prepare($baseSelect . " WHERE {$majorWhere} AND s.Start_Date > ? ORDER BY s.Start_Date ASC LIMIT 1");
+        $upcStmt->bind_param("s", $current['Start_Date']);
+        $upcStmt->execute();
+        $upcoming = $upcStmt->get_result()->fetch_assoc() ?: null;
+        $upcStmt->close();
+    } else {
+        $upcStmt = $conn->prepare($baseSelect . " WHERE {$majorWhere} AND s.Start_Date > CURRENT_DATE() ORDER BY s.Start_Date ASC LIMIT 1");
+        $upcStmt->execute();
+        $upcoming = $upcStmt->get_result()->fetch_assoc() ?: null;
+        $upcStmt->close();
+    }
+
+    $result = [
+        'current'        => $current,
+        'upcoming'       => $upcoming,
+        'current_id'     => $current ? (int)$current['Semester_ID'] : null,
+        'upcoming_id'    => $upcoming ? (int)$upcoming['Semester_ID'] : null,
+        'current_label'  => $current ? trim($current['Semester_Name'] . ' ' . $current['Semester_Year']) : 'Current Term',
+        'upcoming_label' => $upcoming ? trim($upcoming['Semester_Name'] . ' ' . $upcoming['Semester_Year']) : 'Upcoming Term',
+    ];
+    $cache[$cacheKey] = $result;
+    return $result;
+}
+
+/**
+ * Convenience wrapper returning the active current Semester_ID (or null if none configured).
+ */
+function getCurrentSemesterId(mysqli $conn, bool $majorTermsOnly = true): ?int {
+    return getActiveSemesters($conn, $majorTermsOnly)['current_id'];
+}
+
+/**
+ * Convenience wrapper returning the upcoming Semester_ID (or null if none configured).
+ */
+function getUpcomingSemesterId(mysqli $conn, bool $majorTermsOnly = true): ?int {
+    return getActiveSemesters($conn, $majorTermsOnly)['upcoming_id'];
+}
+
+/**
+ * Return true when the semester's End_Date has already passed.
+ */
+function isPastSemester(?array $semInfo): bool {
+    return !empty($semInfo['End_Date']) && $semInfo['End_Date'] < date('Y-m-d');
+}
+
+/**
+ * Classify a semester array as 'Current', 'Past', or 'Upcoming'.
+ */
+function classifySemester(?array $semInfo, ?int $currentSemId = null): string {
+    if (empty($semInfo)) {
+        return 'Upcoming';
+    }
+    $today = date('Y-m-d');
+    $semId = isset($semInfo['Semester_ID']) ? (int)$semInfo['Semester_ID'] : null;
+    if ($currentSemId !== null && $semId !== null && $semId === $currentSemId) {
+        return 'Current';
+    }
+    $start = $semInfo['Start_Date'] ?? '';
+    $end   = $semInfo['End_Date'] ?? '';
+    if ($start !== '' && $end !== '' && $start <= $today && $today <= $end) {
+        return 'Current';
+    }
+    if ($end !== '' && $end < $today) {
+        return 'Past';
+    }
+    return 'Upcoming';
+}
+
+/**
  * Fetch detailed semester metadata including registration and drop windows.
  */
 function getSemesterInfo(mysqli $conn, int $semester_id): ?array {
@@ -30,7 +152,7 @@ function getSemesterInfo(mysqli $conn, int $semester_id): ?array {
 function getMasterScheduleFilterOptions(mysqli $conn): array {
     // 1. Semesters with existing course sections
     $semStmt = $conn->prepare("
-        SELECT DISTINCT s.Semester_ID, s.Semester_Name, s.Semester_Year
+        SELECT DISTINCT s.Semester_ID, s.Semester_Name, s.Semester_Year, s.Start_Date, s.End_Date
         FROM SEMESTER s
         JOIN COURSE_SECTIONS cs ON s.Semester_ID = cs.Semester_ID
         ORDER BY s.Semester_ID DESC
@@ -165,7 +287,7 @@ function searchMasterSchedule(mysqli $conn, array $filters = []): array {
     $types = "";
 
     // 1. semester_id
-    $semesterId = !empty($filters['semester_id']) ? (int)$filters['semester_id'] : 202608;
+    $semesterId = !empty($filters['semester_id']) ? (int)$filters['semester_id'] : (getCurrentSemesterId($conn) ?? 0);
     $where[] = "cs.Semester_ID = ?";
     $params[] = $semesterId;
     $types .= "i";
@@ -237,6 +359,13 @@ function searchMasterSchedule(mysqli $conn, array $filters = []): array {
         $where[] = "cs.Available_seats > 0";
     }
 
+    // 10b. course_type (Undergraduate vs Graduate)
+    if (!empty($filters['course_type']) && in_array($filters['course_type'], ['Undergraduate', 'Graduate'], true)) {
+        $where[] = "c.Course_Type = ?";
+        $params[] = $filters['course_type'];
+        $types .= "s";
+    }
+
     // 11. status filtering:
     // If !empty($filters['status']) && $filters['status'] !== 'All' ('Active', 'Past', 'Cancelled'), filter COALESCE(cs.Status, 'Active') = ?
     // Else if empty($filters['include_cancelled']), filter COALESCE(cs.Status, 'Active') <> 'Cancelled'
@@ -260,7 +389,7 @@ function searchMasterSchedule(mysqli $conn, array $filters = []): array {
                f.Rank AS Instructor_Rank, l_fac.User_Email AS Instructor_Email,
                COALESCE(CONCAT(u_fac.User_FName, ' ', u_fac.User_LName), 'Staff') AS Instructor_Name,
                CASE 
-                   WHEN cs.Semester_ID < 202608 THEN (SELECT COUNT(*) FROM STUDENT_HISTORY sh WHERE sh.CRN = cs.CRN)
+                   WHEN (s.End_Date < CURRENT_DATE() OR COALESCE(cs.Status, 'Active') = 'Past') THEN (SELECT COUNT(*) FROM STUDENT_HISTORY sh WHERE sh.CRN = cs.CRN)
                    ELSE (SELECT COUNT(*) FROM ENROLLMENT e WHERE e.CRN = cs.CRN)
                END AS Enrolled_Count
         FROM COURSE_SECTIONS cs
