@@ -18,22 +18,32 @@ $successMessage = $_SESSION['success_message'] ?? null;
 $errorMessage   = $_SESSION['error_message'] ?? null;
 unset($_SESSION['success_message'], $_SESSION['error_message']);
 
-// Fetch Buildings with Room Counts
+// Fetch Buildings with Room Counts and Usage Counts
 $bStmt = $conn->prepare("
-    SELECT b.Building_ID, b.Building_Name, b.Usage_Purpose, COUNT(r.Room_ID) AS Room_Count
+    SELECT b.Building_ID, b.Building_Name, b.Usage_Purpose,
+           (SELECT COUNT(*) FROM ROOM r WHERE r.Building_ID = b.Building_ID) AS Room_Count,
+           (SELECT COUNT(*) FROM ROOM r2
+            WHERE r2.Building_ID = b.Building_ID
+              AND (
+                  EXISTS (SELECT 1 FROM COURSE_SECTIONS cs WHERE cs.Room_ID = r2.Room_ID)
+                  OR EXISTS (SELECT 1 FROM FACULTY f WHERE f.Office_ID = r2.Room_ID)
+                  OR EXISTS (SELECT 1 FROM DEPARTMENT d WHERE d.Office_ID = r2.Room_ID)
+              )
+           ) AS In_Use_Room_Count
     FROM BUILDING b
-    LEFT JOIN ROOM r ON b.Building_ID = r.Building_ID
-    GROUP BY b.Building_ID, b.Building_Name, b.Usage_Purpose
     ORDER BY b.Building_Name ASC, b.Building_ID ASC
 ");
 $bStmt->execute();
 $buildings = $bStmt->get_result()->fetch_all(MYSQLI_ASSOC);
 $bStmt->close();
 
-// Fetch Rooms with Subtype Capacities
+// Fetch Rooms with Subtype Capacities and Reference Counts
 $rStmt = $conn->prepare("
     SELECT r.Room_ID, r.Building_ID, r.Room_NO, r.Room_Type, b.Building_Name,
-           COALESCE(lec.Lecture_Seats, l.Lab_Stations, o.Office_Desks, 0) AS Capacity
+           COALESCE(lec.Lecture_Seats, l.Lab_Stations, o.Office_Desks, 0) AS Capacity,
+           (SELECT COUNT(*) FROM COURSE_SECTIONS cs WHERE cs.Room_ID = r.Room_ID) AS Section_Count,
+           (SELECT COUNT(*) FROM FACULTY f WHERE f.Office_ID = r.Room_ID) AS Faculty_Count,
+           (SELECT COUNT(*) FROM DEPARTMENT d WHERE d.Office_ID = r.Room_ID) AS Dept_Count
     FROM ROOM r
     JOIN BUILDING b ON r.Building_ID = b.Building_ID
     LEFT JOIN LECTURE lec ON r.Room_ID = lec.Lecture_ID
@@ -166,24 +176,29 @@ foreach ($rooms as $r) {
                     <table class="table table-hover align-middle mb-0" id="buildingsTable">
                         <thead class="table-light">
                             <tr>
-                                <th style="width: 15%;">Building ID</th>
-                                <th style="width: 30%;">Building Name</th>
-                                <th style="width: 35%;">Usage Purpose</th>
+                                <th style="width: 12%;">Building ID</th>
+                                <th style="width: 24%;">Building Name</th>
+                                <th style="width: 28%;">Usage Purpose</th>
                                 <th style="width: 10%;" class="text-center">Rooms</th>
+                                <th style="width: 12%;" class="text-center">Status</th>
                                 <?php if ($can_write): ?>
-                                    <th style="width: 10%;" class="text-end pe-4">Actions</th>
+                                    <th style="width: 14%;" class="text-end pe-4">Actions</th>
                                 <?php endif; ?>
                             </tr>
                         </thead>
                         <tbody>
                             <?php if (empty($buildings)): ?>
                                 <tr>
-                                    <td colspan="<?= $can_write ? 5 : 4 ?>" class="text-center py-4 text-secondary">
+                                    <td colspan="<?= $can_write ? 6 : 5 ?>" class="text-center py-4 text-secondary">
                                         No campus buildings found.
                                     </td>
                                 </tr>
                             <?php else: ?>
-                                <?php foreach ($buildings as $b): ?>
+                                <?php foreach ($buildings as $b):
+                                    $bldRoomCnt = (int)$b['Room_Count'];
+                                    $bldInUseCnt = (int)$b['In_Use_Room_Count'];
+                                    $isBldLocked = ($bldInUseCnt > 0);
+                                ?>
                                     <tr class="building-row"
                                         data-building-id="<?= htmlspecialchars(strtolower($b['Building_ID']), ENT_QUOTES, 'UTF-8') ?>"
                                         data-building-name="<?= htmlspecialchars(strtolower($b['Building_Name']), ENT_QUOTES, 'UTF-8') ?>"
@@ -199,17 +214,38 @@ foreach ($rooms as $r) {
                                         </td>
                                         <td class="text-center">
                                             <span class="badge bg-secondary-subtle text-secondary border">
-                                                <?= (int)$b['Room_Count'] ?> room<?= (int)$b['Room_Count'] === 1 ? '' : 's' ?>
+                                                <?= $bldRoomCnt ?> room<?= $bldRoomCnt === 1 ? '' : 's' ?>
                                             </span>
                                         </td>
+                                        <td class="text-center">
+                                            <?php if ($isBldLocked): ?>
+                                                <span class="badge bg-warning text-dark">In Use (Locked)</span>
+                                            <?php elseif ($bldRoomCnt > 0): ?>
+                                                <span class="badge bg-info-subtle text-info-emphasis border border-info-subtle">Has Rooms</span>
+                                            <?php else: ?>
+                                                <span class="badge bg-success-subtle text-success border border-success-subtle">Unused</span>
+                                            <?php endif; ?>
+                                        </td>
                                         <?php if ($can_write): ?>
-                                            <td class="text-end pe-4">
-                                                <button type="button" class="btn btn-outline-primary btn-sm btn-edit-building"
-                                                    data-id="<?= htmlspecialchars($b['Building_ID'], ENT_QUOTES, 'UTF-8') ?>"
-                                                    data-name="<?= htmlspecialchars($b['Building_Name'], ENT_QUOTES, 'UTF-8') ?>"
-                                                    data-purpose="<?= htmlspecialchars($b['Usage_Purpose'] ?? '', ENT_QUOTES, 'UTF-8') ?>">
-                                                    Edit
-                                                </button>
+                                            <td class="text-end pe-4 text-nowrap">
+                                                <div class="d-inline-flex gap-1">
+                                                    <button type="button" class="btn btn-outline-primary btn-sm btn-edit-building"
+                                                        <?= $isBldLocked ? 'disabled title="Locked: building has active or historical room assignments"' : '' ?>
+                                                        data-id="<?= htmlspecialchars($b['Building_ID'], ENT_QUOTES, 'UTF-8') ?>"
+                                                        data-name="<?= htmlspecialchars($b['Building_Name'], ENT_QUOTES, 'UTF-8') ?>"
+                                                        data-purpose="<?= htmlspecialchars($b['Usage_Purpose'] ?? '', ENT_QUOTES, 'UTF-8') ?>">
+                                                        Edit
+                                                    </button>
+                                                    <form action="manage_facilities_process.php" method="POST" class="d-inline m-0"
+                                                          onsubmit="return confirm(<?= htmlspecialchars(json_encode('Delete building ' . $b['Building_Name'] . ' (' . $b['Building_ID'] . ')?'), ENT_QUOTES, 'UTF-8') ?>);">
+                                                        <input type="hidden" name="action" value="delete_building">
+                                                        <input type="hidden" name="building_id" value="<?= htmlspecialchars($b['Building_ID'], ENT_QUOTES, 'UTF-8') ?>">
+                                                        <button type="submit" class="btn btn-outline-danger btn-sm"
+                                                            <?= $bldRoomCnt > 0 ? 'disabled title="Cannot delete building while rooms exist in it"' : '' ?>>
+                                                            Delete
+                                                        </button>
+                                                    </form>
+                                                </div>
                                             </td>
                                         <?php endif; ?>
                                     </tr>
@@ -260,20 +296,21 @@ foreach ($rooms as $r) {
                     <table class="table table-hover align-middle mb-0" id="roomsTable">
                         <thead class="table-light">
                             <tr>
-                                <th style="width: 15%;">Room ID</th>
-                                <th style="width: 25%;">Building</th>
-                                <th style="width: 15%;">Room No</th>
-                                <th style="width: 15%;">Room Type</th>
-                                <th style="width: 18%;">Capacity</th>
+                                <th style="width: 13%;">Room ID</th>
+                                <th style="width: 22%;">Building</th>
+                                <th style="width: 11%;">Room No</th>
+                                <th style="width: 12%;">Room Type</th>
+                                <th style="width: 14%;">Capacity</th>
+                                <th style="width: 13%;" class="text-center">Status</th>
                                 <?php if ($can_write): ?>
-                                    <th style="width: 12%;" class="text-end pe-4">Actions</th>
+                                    <th style="width: 15%;" class="text-end pe-4">Actions</th>
                                 <?php endif; ?>
                             </tr>
                         </thead>
                         <tbody>
                             <?php if (empty($rooms)): ?>
                                 <tr>
-                                    <td colspan="<?= $can_write ? 6 : 5 ?>" class="text-center py-4 text-secondary">
+                                    <td colspan="<?= $can_write ? 7 : 6 ?>" class="text-center py-4 text-secondary">
                                         No rooms configured.
                                     </td>
                                 </tr>
@@ -292,6 +329,10 @@ foreach ($rooms as $r) {
                                         'Office'  => 'desks',
                                         default   => 'capacity',
                                     };
+                                    $sectionCnt = (int)($r['Section_Count'] ?? 0);
+                                    $facCnt = (int)($r['Faculty_Count'] ?? 0);
+                                    $deptCnt = (int)($r['Dept_Count'] ?? 0);
+                                    $isRoomLocked = ($sectionCnt > 0 || $facCnt > 0 || $deptCnt > 0);
                                 ?>
                                     <tr class="room-row"
                                         data-room-id="<?= htmlspecialchars(strtolower($r['Room_ID']), ENT_QUOTES, 'UTF-8') ?>"
@@ -318,16 +359,35 @@ foreach ($rooms as $r) {
                                             <span class="fw-bold"><?= (int)$r['Capacity'] ?></span>
                                             <span class="text-secondary small"><?= $unitLabel ?></span>
                                         </td>
+                                        <td class="text-center">
+                                            <?php if ($isRoomLocked): ?>
+                                                <span class="badge bg-warning text-dark">In Use (Locked)</span>
+                                            <?php else: ?>
+                                                <span class="badge bg-success-subtle text-success border border-success-subtle">Unused</span>
+                                            <?php endif; ?>
+                                        </td>
                                         <?php if ($can_write): ?>
-                                            <td class="text-end pe-4">
-                                                <button type="button" class="btn btn-outline-primary btn-sm btn-edit-room"
-                                                    data-id="<?= htmlspecialchars($r['Room_ID'], ENT_QUOTES, 'UTF-8') ?>"
-                                                    data-building="<?= htmlspecialchars($r['Building_ID'], ENT_QUOTES, 'UTF-8') ?>"
-                                                    data-roomno="<?= htmlspecialchars($r['Room_NO'], ENT_QUOTES, 'UTF-8') ?>"
-                                                    data-type="<?= htmlspecialchars($rType, ENT_QUOTES, 'UTF-8') ?>"
-                                                    data-capacity="<?= (int)$r['Capacity'] ?>">
-                                                    Edit
-                                                </button>
+                                            <td class="text-end pe-4 text-nowrap">
+                                                <div class="d-inline-flex gap-1">
+                                                    <button type="button" class="btn btn-outline-primary btn-sm btn-edit-room"
+                                                        <?= $isRoomLocked ? 'disabled title="Locked: room has active or historical assignments"' : '' ?>
+                                                        data-id="<?= htmlspecialchars($r['Room_ID'], ENT_QUOTES, 'UTF-8') ?>"
+                                                        data-building="<?= htmlspecialchars($r['Building_ID'], ENT_QUOTES, 'UTF-8') ?>"
+                                                        data-roomno="<?= htmlspecialchars($r['Room_NO'], ENT_QUOTES, 'UTF-8') ?>"
+                                                        data-type="<?= htmlspecialchars($rType, ENT_QUOTES, 'UTF-8') ?>"
+                                                        data-capacity="<?= (int)$r['Capacity'] ?>">
+                                                        Edit
+                                                    </button>
+                                                    <form action="manage_facilities_process.php" method="POST" class="d-inline m-0"
+                                                          onsubmit="return confirm(<?= htmlspecialchars(json_encode('Delete room ' . $r['Room_ID'] . '?'), ENT_QUOTES, 'UTF-8') ?>);">
+                                                        <input type="hidden" name="action" value="delete_room">
+                                                        <input type="hidden" name="room_id" value="<?= htmlspecialchars($r['Room_ID'], ENT_QUOTES, 'UTF-8') ?>">
+                                                        <button type="submit" class="btn btn-outline-danger btn-sm"
+                                                            <?= $isRoomLocked ? 'disabled title="Cannot delete room with active/historical sections, faculty, or department assignments"' : '' ?>>
+                                                            Delete
+                                                        </button>
+                                                    </form>
+                                                </div>
                                             </td>
                                         <?php endif; ?>
                                     </tr>
@@ -478,19 +538,21 @@ foreach ($rooms as $r) {
                             <input type="text" id="disp_edit_r_id" class="form-control bg-light font-monospace" readonly>
                         </div>
                         <div class="mb-3">
-                            <label for="edit_r_building_id" class="form-label small fw-bold">Building <span class="text-danger">*</span></label>
-                            <select name="building_id" id="edit_r_building_id" class="form-select" required>
+                            <label for="edit_r_building_id" class="form-label small fw-bold">Building</label>
+                            <select id="edit_r_building_id" class="form-select bg-light" disabled>
                                 <?php foreach ($buildings as $b): ?>
                                     <option value="<?= htmlspecialchars($b['Building_ID'], ENT_QUOTES, 'UTF-8') ?>">
                                         <?= htmlspecialchars($b['Building_Name'] . ' (' . $b['Building_ID'] . ')', ENT_QUOTES, 'UTF-8') ?>
                                     </option>
                                 <?php endforeach; ?>
                             </select>
+                            <div class="form-text small">Locked: Room ID is bound to this building.</div>
                         </div>
                         <div class="row g-2 mb-3">
                             <div class="col-6">
-                                <label for="edit_r_no" class="form-label small fw-bold">Room Number <span class="text-danger">*</span></label>
-                                <input type="text" name="room_no" id="edit_r_no" class="form-control" maxlength="10" required>
+                                <label for="edit_r_no" class="form-label small fw-bold">Room Number</label>
+                                <input type="text" id="edit_r_no" class="form-control bg-light" maxlength="10" readonly>
+                                <div class="form-text small">Locked: bound to Room ID.</div>
                             </div>
                             <div class="col-6">
                                 <label for="edit_r_type" class="form-label small fw-bold">Room Type <span class="text-danger">*</span></label>
@@ -504,7 +566,7 @@ foreach ($rooms as $r) {
                         <div class="mb-3">
                             <label for="edit_r_capacity" class="form-label small fw-bold">Capacity <span class="text-danger">*</span></label>
                             <input type="number" name="capacity" id="edit_r_capacity" class="form-control" min="1" required>
-                            <div class="form-text small">Cannot be lowered below scheduled course section capacities.</div>
+                            <div class="form-text small">Seats, lab stations, or office desks (must be at least 1).</div>
                         </div>
                     </div>
                     <div class="modal-footer">

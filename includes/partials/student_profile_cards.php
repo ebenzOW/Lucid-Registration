@@ -50,6 +50,12 @@ $formattedAddress = $canViewPrivate ? formatAddress($user) : '';
                             <th class="text-muted">Account Role:</th>
                             <td><?= htmlspecialchars($target_type, ENT_QUOTES, 'UTF-8') ?></td>
                         </tr>
+                        <?php if ($target_type === 'Stat-Dept'): ?>
+                            <tr>
+                                <th class="text-muted">Employment Status:</th>
+                                <td>Full-Time Staff Member</td>
+                            </tr>
+                        <?php endif; ?>
                     <?php endif; ?>
                     <tr>
                         <th class="text-muted">Full Name:</th>

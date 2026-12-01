@@ -127,7 +127,7 @@ $progressIPPct     = ($degreeTarget > 0) ? min(100 - $progressEarnedPct, round((
                     </div>
                     <div class="col-md-3">
                         <div class="p-3 bg-light rounded border h-100">
-                            <div class="text-muted small text-uppercase fw-semibold mb-1">Total Remaining to 120</div>
+                            <div class="text-muted small text-uppercase fw-semibold mb-1">Total Remaining to <?= $degreeTarget ?></div>
                             <div class="fs-4 fw-bold text-danger mb-0">
                                 <?= (int)$audit['total_credits_remaining_to_target'] ?> <span class="fs-6 text-muted">Cr Left</span>
                             </div>
@@ -432,29 +432,29 @@ $progressIPPct     = ($degreeTarget > 0) ? min(100 - $progressEarnedPct, round((
                     <div class="col-sm-6 col-lg-3">
                         <div class="p-3 bg-light rounded border text-center h-100">
                             <div class="text-muted small text-uppercase fw-semibold mb-1">Required Electives</div>
-                            <div class="fs-2 fw-bold text-dark"><?= (int)$audit['elective_credits_needed_total'] ?></div>
+                            <div class="fs-2 fw-bold text-dark"><?= (int)$audit['elective_credits_needed_total'] ?> <span class="fs-5 text-muted">Cr</span></div>
                             <div class="small text-muted">credits toward degree</div>
                         </div>
                     </div>
                     <div class="col-sm-6 col-lg-3">
                         <div class="p-3 bg-light rounded border text-center h-100">
                             <div class="text-muted small text-uppercase fw-semibold mb-1">Completed Electives</div>
-                            <div class="fs-2 fw-bold text-success"><?= (int)$audit['elective_credits_completed'] ?></div>
+                            <div class="fs-2 fw-bold text-success"><?= (int)$audit['elective_credits_completed'] ?> <span class="fs-5 text-muted">Cr</span></div>
                             <div class="small text-muted">credits earned</div>
                         </div>
                     </div>
                     <div class="col-sm-6 col-lg-3">
                         <div class="p-3 bg-light rounded border text-center h-100">
                             <div class="text-muted small text-uppercase fw-semibold mb-1">In-Progress Electives</div>
-                            <div class="fs-2 fw-bold text-primary"><?= (int)$audit['elective_credits_in_progress'] ?></div>
+                            <div class="fs-2 fw-bold text-primary"><?= (int)$audit['elective_credits_in_progress'] ?> <span class="fs-5 text-muted">Cr</span></div>
                             <div class="small text-muted">credits enrolled</div>
                         </div>
                     </div>
                     <div class="col-sm-6 col-lg-3">
                         <div class="p-3 bg-light rounded border text-center h-100">
                             <div class="text-muted small text-uppercase fw-semibold mb-1">Remaining Electives</div>
-                            <div class="fs-2 fw-bold text-danger"><?= (int)$audit['elective_credits_remaining_completed_only'] ?></div>
-                            <div class="small text-muted"><?= (int)$audit['elective_credits_remaining_after_in_progress'] ?> after in-progress</div>
+                            <div class="fs-2 fw-bold text-danger"><?= (int)$audit['elective_credits_remaining_completed_only'] ?> <span class="fs-5 text-muted">Cr</span></div>
+                            <div class="small text-muted"><?= (int)$audit['elective_credits_remaining_after_in_progress'] ?> Cr after in-progress</div>
                         </div>
                     </div>
                 </div>

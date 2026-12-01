@@ -414,7 +414,7 @@ if ($selectedStudentId) {
                                         <th>Schedule</th>
                                         <th>Room</th>
                                         <th class="text-center">Status</th>
-                                        <th class="text-center">Midterm / Final / Overall</th>
+                                        <th class="text-center">Midterm / Final</th>
                                         <th class="text-end pe-3">Action</th>
                                     </tr>
                                 </thead>
@@ -440,8 +440,7 @@ if ($selectedStudentId) {
                                             <td class="text-center"><span class="badge <?= $statusBadge ?>"><?= escapeHtml($cStatus) ?></span></td>
                                             <td class="text-center">
                                                 <?= escapeHtml($c['Midterm_Grade'] ?? '—') ?> /
-                                                <?= escapeHtml($c['Final_Grade'] ?? '—') ?> /
-                                                <strong><?= escapeHtml($c['Grade'] ?? '—') ?></strong>
+                                                <strong><?= escapeHtml(!empty($c['Grade']) ? $c['Grade'] : ($c['Final_Grade'] ?? '—')) ?></strong>
                                             </td>
                                             <td class="text-end pe-3">
                                                 <?php if ($canDropRow): ?>

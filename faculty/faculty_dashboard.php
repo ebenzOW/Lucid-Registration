@@ -84,6 +84,11 @@ if ($roster_crn) {
         $infoRel = null;
         $midtermOpen = false;
         $finalOpen = false;
+        $midtermExpired = false;
+        $finalExpired = false;
+        $beforeNextSem = false;
+        $canRequestGradeChange = false;
+        $gradeChangeRequests = [];
         $meetingMeta = null;
         $attendanceMap = [];
 
@@ -101,7 +106,29 @@ if ($roster_crn) {
             if ($infoRel) {
                 $midtermOpen = isWithinGradeWindow($infoRel['Date_Of_Midterm_Grade_Recording'], 72);
                 $finalOpen = isWithinGradeWindow($infoRel['Date_Of_Final_Grades_Recording'], 72);
+                $midtermExpired = isGradeWindowExpired($infoRel['Date_Of_Midterm_Grade_Recording'] ?? null, 72);
+                $finalExpired = isGradeWindowExpired($infoRel['Date_Of_Final_Grades_Recording'] ?? null, 72);
             }
+            $beforeNextSem = isBeforeNextSemesterStart($conn, (int)$currentSemId);
+            $canRequestGradeChange = ($beforeNextSem && ($midtermExpired || $finalExpired));
+
+            $gcrStmt = $conn->prepare("
+                SELECT gcr.Request_ID, gcr.CRN, gcr.Student_ID, gcr.Grade_Type,
+                       gcr.Old_Grade, gcr.Requested_Grade, gcr.Request_Reason,
+                       gcr.Request_Status, gcr.Requested_At, gcr.Reviewed_By, gcr.Reviewed_At, gcr.Admin_Notes,
+                       u.User_FName, u.User_MName, u.User_LName,
+                       rev.User_FName AS Reviewer_FName, rev.User_LName AS Reviewer_LName
+                FROM GRADE_CHANGE_REQUESTS gcr
+                JOIN `USER` u ON gcr.Student_ID = u.User_ID
+                LEFT JOIN `USER` rev ON gcr.Reviewed_By = rev.User_ID
+                WHERE gcr.Faculty_ID = ? AND gcr.CRN = ?
+                ORDER BY CASE WHEN gcr.Request_Status = 'Pending' THEN 0 ELSE 1 END ASC,
+                         gcr.Requested_At DESC, gcr.Request_ID DESC
+            ");
+            $gcrStmt->bind_param("ii", $faculty_id, $roster_crn);
+            $gcrStmt->execute();
+            $gradeChangeRequests = $gcrStmt->get_result()->fetch_all(MYSQLI_ASSOC);
+            $gcrStmt->close();
 
             // Meeting dates and attendance records via unified helper
             $attMatrix = getSectionAttendanceMatrix($conn, $roster_crn);
@@ -198,7 +225,11 @@ if ($roster_crn) {
                             </div>
                             <div class="col-4">
                                 <div class="p-3 bg-light rounded border">
-                                    <div class="h3 fw-bold mb-0 text-dark"><?= $adviseeCount ?><span class="fs-6 text-muted">/15</span></div>
+                                    <?php if (stripos((string)$faculty_type, 'Part') !== false): ?>
+                                        <div class="h5 fw-bold mb-0 text-muted">N/A (Part-Time)</div>
+                                    <?php else: ?>
+                                        <div class="h3 fw-bold mb-0 text-dark"><?= $adviseeCount ?><span class="fs-6 text-muted">/15</span></div>
+                                    <?php endif; ?>
                                     <div class="small text-muted text-uppercase" style="font-size: 0.72rem;">Advisees</div>
                                 </div>
                             </div>
@@ -283,12 +314,13 @@ if ($roster_crn) {
                                             <th>Class Standing</th>
                                             <th>Major(s)</th>
                                             <th class="text-center">Midterm Grade</th>
-                                            <th class="text-center">Final Exam Grade</th>
-                                            <th class="text-center">Final Course Grade</th>
+                                            <th class="text-center">Final Grade</th>
                                         </tr>
                                     </thead>
                                     <tbody>
-                                        <?php foreach ($rosterStudents as $st): ?>
+                                        <?php foreach ($rosterStudents as $st):
+                                            $rosterFinal = !empty($st['Grade']) ? $st['Grade'] : ($st['Final_Grade'] ?? '');
+                                        ?>
                                             <tr>
                                                 <td><strong><?= (int)$st['Student_ID'] ?></strong></td>
                                                 <td class="fw-semibold">
@@ -307,15 +339,18 @@ if ($roster_crn) {
                                                     <?php endif; ?>
                                                 </td>
                                                 <td class="text-center">
-                                                    <?php if (!empty($st['Final_Grade'])): ?>
-                                                        <span class="badge bg-info text-dark fs-6"><?= htmlspecialchars($st['Final_Grade'], ENT_QUOTES, 'UTF-8') ?></span>
-                                                    <?php else: ?>
-                                                        <span class="text-muted fst-italic">Pending</span>
-                                                    <?php endif; ?>
-                                                </td>
-                                                <td class="text-center">
-                                                    <?php if (!empty($st['Grade'])): ?>
-                                                        <span class="badge bg-primary fs-6"><?= htmlspecialchars($st['Grade'], ENT_QUOTES, 'UTF-8') ?></span>
+                                                    <?php if (!empty($rosterFinal)): ?>
+                                                        <?php
+                                                            $rfUpper = strtoupper(trim((string)$rosterFinal));
+                                                            if ($rfUpper === 'F') {
+                                                                $rfBadgeClass = 'bg-danger';
+                                                            } elseif (in_array($rfUpper, ['D', 'D+'], true)) {
+                                                                $rfBadgeClass = 'bg-warning text-dark';
+                                                            } else {
+                                                                $rfBadgeClass = 'bg-success';
+                                                            }
+                                                        ?>
+                                                        <span class="badge <?= $rfBadgeClass ?> fs-6"><?= htmlspecialchars($rosterFinal, ENT_QUOTES, 'UTF-8') ?></span>
                                                     <?php else: ?>
                                                         <span class="text-muted fst-italic">Ungraded</span>
                                                     <?php endif; ?>
@@ -479,6 +514,12 @@ if ($roster_crn) {
                                     </div>
                                 </div>
 
+                                <?php if ($canRequestGradeChange): ?>
+                                    <div class="alert alert-info small mb-3">
+                                        <strong>Post-Deadline Grade Change Requests:</strong> Once a 72-hour grading window has expired, direct grade entry for that period is locked. You may submit a Grade Change Request for admin review (including assigning a grade to a previously ungraded student) until the next semester begins.
+                                    </div>
+                                <?php endif; ?>
+
                                 <form method="POST" action="section_actions_process.php">
                                     <input type="hidden" name="crn" value="<?= (int)$roster_crn ?>">
                                     <input type="hidden" name="return_tab" value="grades">
@@ -490,9 +531,11 @@ if ($roster_crn) {
                                                     <th>Student ID</th>
                                                     <th>Full Name</th>
                                                     <th>Email</th>
-                                                    <th style="min-width: 160px;">Midterm Grade</th>
-                                                    <th style="min-width: 160px;">Final Exam Grade</th>
-                                                    <th class="text-center" style="min-width: 150px;">Recorded Course Grade</th>
+                                                    <th style="min-width: 170px;">Midterm Grade</th>
+                                                    <th style="min-width: 170px;">Final Grade</th>
+                                                    <?php if ($canRequestGradeChange): ?>
+                                                        <th class="text-end">Grade Request</th>
+                                                    <?php endif; ?>
                                                 </tr>
                                             </thead>
                                             <tbody>
@@ -501,6 +544,7 @@ if ($roster_crn) {
                                                 foreach ($rosterStudents as $st):
                                                     $sid = (int)$st['Student_ID'];
                                                     $curMidterm = $st['Midterm_Grade'] ?? '';
+                                                    $curFinal = !empty($st['Grade']) ? $st['Grade'] : ($st['Final_Grade'] ?? '');
                                                 ?>
                                                     <tr>
                                                         <td><strong><?= $sid ?></strong></td>
@@ -511,7 +555,7 @@ if ($roster_crn) {
                                                         </td>
                                                         <td><?= htmlspecialchars($st['User_Email'] ?? '-', ENT_QUOTES, 'UTF-8') ?></td>
                                                         <td>
-                                                            <select name="midterm_grades[<?= $sid ?>]" class="form-select form-select-sm">
+                                                            <select name="midterm_grades[<?= $sid ?>]" class="form-select form-select-sm" <?= $midtermOpen ? '' : 'disabled' ?>>
                                                                 <option value="">-- Not Recorded --</option>
                                                                 <?php foreach ($gradeOptions as $opt): ?>
                                                                     <option value="<?= $opt ?>" <?= ($curMidterm === $opt) ? 'selected' : '' ?>>
@@ -521,21 +565,27 @@ if ($roster_crn) {
                                                             </select>
                                                         </td>
                                                         <td>
-                                                            <?php $curFinalExam = $st['Final_Grade'] ?? ''; ?>
-                                                            <select name="final_exam_grades[<?= $sid ?>]" class="form-select form-select-sm">
+                                                            <select name="final_exam_grades[<?= $sid ?>]" class="form-select form-select-sm" <?= $finalOpen ? '' : 'disabled' ?>>
                                                                 <option value="">-- Not Recorded --</option>
                                                                 <?php foreach ($gradeOptions as $opt): ?>
-                                                                    <option value="<?= $opt ?>" <?= ($curFinalExam === $opt) ? 'selected' : '' ?>><?= $opt ?></option>
+                                                                    <option value="<?= $opt ?>" <?= ($curFinal === $opt) ? 'selected' : '' ?>><?= $opt ?></option>
                                                                 <?php endforeach; ?>
                                                             </select>
                                                         </td>
-                                                        <td class="text-center">
-                                                            <?php if (!empty($st['Grade'])): ?>
-                                                                <span class="badge bg-primary fs-6"><?= htmlspecialchars($st['Grade'], ENT_QUOTES, 'UTF-8') ?></span>
-                                                            <?php else: ?>
-                                                                <span class="text-muted fst-italic">Pending</span>
-                                                            <?php endif; ?>
-                                                        </td>
+                                                        <?php if ($canRequestGradeChange): ?>
+                                                            <td class="text-end">
+                                                                <button type="button"
+                                                                        class="btn btn-outline-primary btn-sm"
+                                                                        data-bs-toggle="modal"
+                                                                        data-bs-target="#gradeChangeRequestModal"
+                                                                        data-student-id="<?= $sid ?>"
+                                                                        data-student-name="<?= htmlspecialchars($st['full_name'], ENT_QUOTES, 'UTF-8') ?>"
+                                                                        data-midterm-grade="<?= htmlspecialchars($curMidterm, ENT_QUOTES, 'UTF-8') ?>"
+                                                                        data-final-grade="<?= htmlspecialchars($curFinal, ENT_QUOTES, 'UTF-8') ?>">
+                                                                    Request Grade Change
+                                                                </button>
+                                                            </td>
+                                                        <?php endif; ?>
                                                     </tr>
                                                 <?php endforeach; ?>
                                             </tbody>
@@ -543,14 +593,105 @@ if ($roster_crn) {
                                     </div>
 
                                     <div class="mt-4 d-flex flex-wrap gap-2 justify-content-end bg-light p-3 rounded border">
-                                        <button type="submit" name="action" value="submit_midterm" class="btn btn-primary">
+                                        <button type="submit" name="action" value="submit_midterm" class="btn btn-primary" <?= $midtermOpen ? '' : 'disabled' ?>>
                                             Submit Midterm Grades
                                         </button>
-                                        <button type="submit" name="action" value="submit_final" class="btn btn-success">
-                                            Submit &amp; Average Final Grades
+                                        <button type="submit" name="action" value="submit_final" class="btn btn-success" <?= $finalOpen ? '' : 'disabled' ?>>
+                                            Submit Final Grades
                                         </button>
                                     </div>
                                 </form>
+
+                                <?php if ($canRequestGradeChange || !empty($gradeChangeRequests)): ?>
+                                    <div class="card border mt-4">
+                                        <div class="card-header bg-light py-2 d-flex justify-content-between align-items-center">
+                                            <h6 class="mb-0 fw-bold">My Grade Change Requests (CRN <?= (int)$roster_crn ?>)</h6>
+                                            <span class="badge bg-secondary"><?= count($gradeChangeRequests) ?> Request<?= count($gradeChangeRequests) === 1 ? '' : 's' ?></span>
+                                        </div>
+                                        <div class="card-body p-0">
+                                            <?php if (empty($gradeChangeRequests)): ?>
+                                                <div class="p-3 text-center text-muted small">
+                                                    No grade change requests submitted for this section yet.
+                                                </div>
+                                            <?php else: ?>
+                                                <div class="table-responsive">
+                                                    <table class="table table-sm table-hover table-striped align-middle mb-0 small">
+                                                        <thead class="table-light">
+                                                            <tr>
+                                                                <th>Req #</th>
+                                                                <th>Student</th>
+                                                                <th>Grade Type</th>
+                                                                <th>Change (Old &rarr; Requested)</th>
+                                                                <th>Reason</th>
+                                                                <th>Status</th>
+                                                                <th>Admin Decision / Notes</th>
+                                                                <th class="text-end pe-3">Action</th>
+                                                            </tr>
+                                                        </thead>
+                                                        <tbody>
+                                                            <?php foreach ($gradeChangeRequests as $gcr):
+                                                                $gcrStuName = trim(($gcr['User_FName'] ?? '') . ' ' . (!empty($gcr['User_MName']) ? $gcr['User_MName'] . ' ' : '') . ($gcr['User_LName'] ?? ''));
+                                                                $gcrStatus = (string)($gcr['Request_Status'] ?? 'Pending');
+                                                                $gcrBadge = match ($gcrStatus) {
+                                                                    'Approved' => 'bg-success',
+                                                                    'Rejected' => 'bg-danger',
+                                                                    default    => 'bg-warning text-dark',
+                                                                };
+                                                                $oldLabel = ($gcr['Old_Grade'] !== null && trim((string)$gcr['Old_Grade']) !== '') ? $gcr['Old_Grade'] : 'Ungraded';
+                                                                $cancelConfirm = 'Cancel pending grade change request #' . (int)$gcr['Request_ID'] . '?';
+                                                            ?>
+                                                                <tr>
+                                                                    <td class="font-monospace fw-bold">#<?= (int)$gcr['Request_ID'] ?></td>
+                                                                    <td>
+                                                                        <div class="fw-semibold"><?= htmlspecialchars($gcrStuName, ENT_QUOTES, 'UTF-8') ?></div>
+                                                                        <div class="text-muted font-monospace" style="font-size: 0.74rem;">ID: <?= (int)$gcr['Student_ID'] ?></div>
+                                                                    </td>
+                                                                    <td><span class="badge bg-light text-dark border"><?= htmlspecialchars($gcr['Grade_Type'], ENT_QUOTES, 'UTF-8') ?></span></td>
+                                                                    <td>
+                                                                        <span class="badge bg-secondary-subtle text-dark border"><?= htmlspecialchars($oldLabel, ENT_QUOTES, 'UTF-8') ?></span>
+                                                                        &rarr;
+                                                                        <span class="badge bg-primary"><?= htmlspecialchars($gcr['Requested_Grade'], ENT_QUOTES, 'UTF-8') ?></span>
+                                                                    </td>
+                                                                    <td><?= htmlspecialchars($gcr['Request_Reason'], ENT_QUOTES, 'UTF-8') ?></td>
+                                                                    <td><span class="badge <?= $gcrBadge ?>"><?= htmlspecialchars($gcrStatus, ENT_QUOTES, 'UTF-8') ?></span></td>
+                                                                    <td>
+                                                                        <?php if ($gcrStatus === 'Pending'): ?>
+                                                                            <span class="text-muted">Awaiting admin review</span>
+                                                                        <?php else: ?>
+                                                                            <div style="font-size: 0.76rem;">
+                                                                                By: <?= !empty($gcr['Reviewer_FName']) ? htmlspecialchars($gcr['Reviewer_FName'] . ' ' . $gcr['Reviewer_LName'], ENT_QUOTES, 'UTF-8') : ('Admin #' . (int)$gcr['Reviewed_By']) ?><br>
+                                                                                At: <?= htmlspecialchars((string)($gcr['Reviewed_At'] ?? ''), ENT_QUOTES, 'UTF-8') ?>
+                                                                                <?php if (!empty($gcr['Admin_Notes'])): ?>
+                                                                                    <br><em>Note: <?= htmlspecialchars($gcr['Admin_Notes'], ENT_QUOTES, 'UTF-8') ?></em>
+                                                                                <?php endif; ?>
+                                                                            </div>
+                                                                        <?php endif; ?>
+                                                                    </td>
+                                                                    <td class="text-end pe-3">
+                                                                        <?php if ($gcrStatus === 'Pending'): ?>
+                                                                            <form method="POST" action="section_actions_process.php" class="m-0 d-inline"
+                                                                                  onsubmit="return confirm(<?= htmlspecialchars(json_encode($cancelConfirm), ENT_QUOTES, 'UTF-8') ?>);">
+                                                                                <input type="hidden" name="crn" value="<?= (int)$roster_crn ?>">
+                                                                                <input type="hidden" name="return_tab" value="grades">
+                                                                                <input type="hidden" name="action" value="cancel_grade_request">
+                                                                                <input type="hidden" name="request_id" value="<?= (int)$gcr['Request_ID'] ?>">
+                                                                                <button type="submit" class="btn btn-outline-danger btn-sm py-0 px-2" style="font-size: 0.75rem;">
+                                                                                    Cancel
+                                                                                </button>
+                                                                            </form>
+                                                                        <?php else: ?>
+                                                                            <span class="text-muted">&mdash;</span>
+                                                                        <?php endif; ?>
+                                                                    </td>
+                                                                </tr>
+                                                            <?php endforeach; ?>
+                                                        </tbody>
+                                                    </table>
+                                                </div>
+                                            <?php endif; ?>
+                                        </div>
+                                    </div>
+                                <?php endif; ?>
                             </div>
                         <?php endif; ?>
 
@@ -671,12 +812,18 @@ if ($roster_crn) {
                                 <?php foreach ($springSections as $sec):
                                     $sCrn = (int)$sec['CRN'];
                                     $isSelected = ($roster_crn === $sCrn);
+                                    $secStatus = $sec['Status'] ?? 'Active';
                                 ?>
                                     <tr class="<?= $isSelected ? 'table-info' : '' ?>">
                                         <td><strong><?= $sCrn ?></strong></td>
                                         <td><span class="badge bg-secondary"><?= htmlspecialchars($sec['Course_ID'], ENT_QUOTES, 'UTF-8') ?></span></td>
                                         <td><?= (int)$sec['Section_Number'] ?></td>
-                                        <td class="fw-semibold"><?= htmlspecialchars($sec['Course_Name'], ENT_QUOTES, 'UTF-8') ?></td>
+                                        <td class="fw-semibold">
+                                            <?= htmlspecialchars($sec['Course_Name'], ENT_QUOTES, 'UTF-8') ?>
+                                            <?php if ($secStatus === 'Cancelled'): ?>
+                                                <span class="badge bg-danger ms-1">Cancelled</span>
+                                            <?php endif; ?>
+                                        </td>
                                         <td><?= (int)$sec['Course_Credits'] ?></td>
                                         <td><?= formatSchedule($sec['Time_Slot_Day'], $sec['Start_Time'], $sec['End_Time']) ?></td>
                                         <td><?= htmlspecialchars($sec['Building_Name'] . ' ' . $sec['Room_NO'], ENT_QUOTES, 'UTF-8') ?></td>
@@ -700,7 +847,118 @@ if ($roster_crn) {
 
     </div>
 
+    <?php if (!empty($canRequestGradeChange) && $roster_crn !== null): ?>
+        <!-- Reusable Post-Deadline Grade Change Request Modal -->
+        <div class="modal fade" id="gradeChangeRequestModal" tabindex="-1" aria-labelledby="gradeChangeRequestModalLabel" aria-hidden="true">
+            <div class="modal-dialog modal-dialog-centered">
+                <div class="modal-content">
+                    <form method="POST" action="section_actions_process.php">
+                        <input type="hidden" name="crn" value="<?= (int)$roster_crn ?>">
+                        <input type="hidden" name="return_tab" value="grades">
+                        <input type="hidden" name="action" value="request_grade_change">
+                        <input type="hidden" name="student_id" id="gcrStudentIdInput" value="">
+
+                        <div class="modal-header bg-primary text-white">
+                            <h5 class="modal-title fw-bold" id="gradeChangeRequestModalLabel">Request Post-Deadline Grade Change</h5>
+                            <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="Close"></button>
+                        </div>
+                        <div class="modal-body">
+                            <div class="alert alert-light border mb-3 py-2">
+                                <div class="small text-muted text-uppercase fw-semibold">Student</div>
+                                <div class="fw-bold text-dark" id="gcrStudentDisplay"></div>
+                            </div>
+
+                            <div class="row g-3 mb-3">
+                                <div class="col-md-6">
+                                    <label for="gcrGradeTypeSelect" class="form-label small fw-bold">Grade Type <span class="text-danger">*</span></label>
+                                    <select name="grade_type" id="gcrGradeTypeSelect" class="form-select form-select-sm" required>
+                                        <?php if (!empty($midtermExpired)): ?>
+                                            <option value="Midterm">Midterm</option>
+                                        <?php endif; ?>
+                                        <?php if (!empty($finalExpired)): ?>
+                                            <option value="Final">Final</option>
+                                        <?php endif; ?>
+                                    </select>
+                                </div>
+                                <div class="col-md-6">
+                                    <label class="form-label small fw-bold">Current Recorded Grade</label>
+                                    <div class="form-control form-control-sm bg-light fw-semibold" id="gcrCurrentGradeDisplay">Ungraded</div>
+                                </div>
+                            </div>
+
+                            <div class="mb-3">
+                                <label for="gcrRequestedGradeSelect" class="form-label small fw-bold">Requested Grade <span class="text-danger">*</span></label>
+                                <select name="requested_grade" id="gcrRequestedGradeSelect" class="form-select form-select-sm" required>
+                                    <option value="">-- Select Grade --</option>
+                                    <?php foreach (['A', 'A-', 'B+', 'B', 'B-', 'C+', 'C', 'C-', 'D+', 'D', 'F'] as $gOpt): ?>
+                                        <option value="<?= $gOpt ?>"><?= $gOpt ?></option>
+                                    <?php endforeach; ?>
+                                </select>
+                                <div class="form-text small">
+                                    You may request a grade for a previously ungraded student as well as change an existing grade.
+                                </div>
+                            </div>
+
+                            <div class="mb-0">
+                                <label for="gcrReasonInput" class="form-label small fw-bold">Reason for Request <span class="text-danger">*</span></label>
+                                <textarea name="request_reason" id="gcrReasonInput" rows="3" maxlength="255" class="form-control form-control-sm"
+                                          placeholder="Explain why this post-deadline grade entry or change is needed..." required></textarea>
+                            </div>
+                        </div>
+                        <div class="modal-footer">
+                            <button type="button" class="btn btn-outline-secondary btn-sm" data-bs-dismiss="modal">Cancel</button>
+                            <button type="submit" class="btn btn-primary btn-sm fw-semibold">Submit Request for Admin Approval</button>
+                        </div>
+                    </form>
+                </div>
+            </div>
+        </div>
+    <?php endif; ?>
+
     <!-- Bootstrap 5.3 JS Bundle -->
     <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js"></script>
+    <?php if (!empty($canRequestGradeChange) && $roster_crn !== null): ?>
+        <script>
+        document.addEventListener('DOMContentLoaded', function () {
+            const gcrModal = document.getElementById('gradeChangeRequestModal');
+            if (!gcrModal) return;
+
+            const studentIdInput = document.getElementById('gcrStudentIdInput');
+            const studentDisplay = document.getElementById('gcrStudentDisplay');
+            const gradeTypeSelect = document.getElementById('gcrGradeTypeSelect');
+            const currentGradeDisplay = document.getElementById('gcrCurrentGradeDisplay');
+            const requestedGradeSelect = document.getElementById('gcrRequestedGradeSelect');
+            const reasonInput = document.getElementById('gcrReasonInput');
+
+            let activeMidterm = '';
+            let activeFinal = '';
+
+            function refreshCurrentGradeDisplay() {
+                const selectedType = gradeTypeSelect ? gradeTypeSelect.value : 'Midterm';
+                const val = (selectedType === 'Final') ? activeFinal : activeMidterm;
+                currentGradeDisplay.textContent = (val && val.trim() !== '') ? val.trim() : 'Ungraded';
+            }
+
+            if (gradeTypeSelect) {
+                gradeTypeSelect.addEventListener('change', refreshCurrentGradeDisplay);
+            }
+
+            gcrModal.addEventListener('show.bs.modal', function (event) {
+                const btn = event.relatedTarget;
+                if (!btn) return;
+                const sid = btn.getAttribute('data-student-id') || '';
+                const sname = btn.getAttribute('data-student-name') || '';
+                activeMidterm = btn.getAttribute('data-midterm-grade') || '';
+                activeFinal = btn.getAttribute('data-final-grade') || '';
+
+                studentIdInput.value = sid;
+                studentDisplay.textContent = sname + ' (ID: ' + sid + ')';
+                if (requestedGradeSelect) requestedGradeSelect.value = '';
+                if (reasonInput) reasonInput.value = '';
+                refreshCurrentGradeDisplay();
+            });
+        });
+        </script>
+    <?php endif; ?>
 </body>
 </html>

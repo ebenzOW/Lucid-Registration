@@ -2,6 +2,7 @@
 require_once 'admin_guard.php';
 require_once '../db_connect.php';
 require_once __DIR__ . '/../includes/ui_helpers.php';
+require_once __DIR__ . '/../includes/schedule_helpers.php';
 
 $admin_id = (int)$userID;
 
@@ -24,6 +25,22 @@ $advisingOverview = $advStmt->get_result()->fetch_assoc() ?: [
     'full_faculty_count'     => 0,
 ];
 $advStmt->close();
+
+$cancelMonitor = getLowEnrollmentCancellationMonitor($conn);
+
+$reqCountStmt = $conn->prepare("
+    SELECT
+        (SELECT COUNT(*) FROM PROFILE_CHANGE_REQUESTS WHERE Request_Status = 'Pending') AS pending_profile,
+        (SELECT COUNT(*) FROM GRADE_CHANGE_REQUESTS WHERE Request_Status = 'Pending') AS pending_grade
+");
+$reqCountStmt->execute();
+$pendingCounts = $reqCountStmt->get_result()->fetch_assoc() ?: [
+    'pending_profile' => 0,
+    'pending_grade'   => 0,
+];
+$reqCountStmt->close();
+$pendingProfileCount = (int)$pendingCounts['pending_profile'];
+$pendingGradeCount   = (int)$pendingCounts['pending_grade'];
 ?>
 <!DOCTYPE html>
 <html lang="en">
@@ -97,15 +114,15 @@ $advStmt->close();
                             View and filter the university master schedule, inspect section rosters and attendance matrices, edit existing offerings, and schedule new course sections.
                         </p>
                         <div class="d-flex flex-wrap gap-2 mt-2">
-                            <a href="master_schedule.php" class="btn btn-primary btn-sm">
+                            <a href="master_schedule.php" class="btn btn-outline-primary btn-sm">
                                 View Master Schedule &rarr;
                             </a>
                             <?php if ((int)($_SESSION['Security_Level'] ?? 1) >= 2): ?>
-                                <a href="create_course_section.php" class="btn btn-success btn-sm">
+                                <a href="create_course_section.php" class="btn btn-outline-primary btn-sm">
                                     + Create Section
                                 </a>
                             <?php else: ?>
-                                <button type="button" class="btn btn-success btn-sm" disabled title="Requires Security Level 2 or higher">
+                                <button type="button" class="btn btn-outline-primary btn-sm" disabled title="Requires Security Level 2 or higher">
                                     + Create Section
                                 </button>
                             <?php endif; ?>
@@ -120,7 +137,7 @@ $advStmt->close();
                         <p class="text-secondary small flex-grow-1">
                             Add or drop students in course sections within open academic registration and drop deadlines.
                         </p>
-                        <a href="manage_enrollments.php" class="btn btn-primary btn-sm mt-2">
+                        <a href="manage_enrollments.php" class="btn btn-outline-primary btn-sm mt-2">
                             Manage Enrollments &rarr;
                         </a>
                     </div>
@@ -224,10 +241,72 @@ $advStmt->close();
             <div class="col-md-4">
                 <div class="card h-100 shadow-sm border-0">
                     <div class="card-body p-4 d-flex flex-column">
-                        <h5 class="fw-bold text-dark mb-2">Profile Change Requests</h5>
+                        <h5 class="fw-bold text-dark mb-2">Campus Facilities</h5>
                         <p class="text-secondary small flex-grow-1">
-                            Review pending student and faculty personal profile update requests, approve or reject modifications, and inspect the USER_UPDATE_LOG audit trail.
+                            Configure campus buildings, lecture halls, computer labs, and faculty office capacities.
                         </p>
+                        <a href="manage_facilities.php" class="btn btn-outline-primary btn-sm mt-2">
+                            Manage Facilities &rarr;
+                        </a>
+                    </div>
+                </div>
+            </div>
+            <?php
+                $monActiveWins = $cancelMonitor['active_windows'] ?? [];
+                $monCount = (int)($cancelMonitor['cancellable_count'] ?? 0);
+                $monNext = $cancelMonitor['next_upcoming'] ?? null;
+                $monBorderClass = (!empty($monActiveWins) && $monCount > 0) ? 'border-start border-danger border-4' : '';
+            ?>
+            <div class="col-md-4">
+                <div class="card h-100 shadow-sm border-0 <?= $monBorderClass ?>">
+                    <div class="card-body p-4 d-flex flex-column">
+                        <h5 class="fw-bold text-dark mb-2">Low-Enrollment Section Cancellations</h5>
+                        <p class="text-secondary small flex-grow-1">
+                            Cancel active upcoming-semester sections with fewer than 5 enrolled students during the final 10-day pre-semester window.
+                        </p>
+                        <div class="mb-2 small">
+                            <?php if (!empty($monActiveWins) && $monCount > 0):
+                                $firstWin = $monActiveWins[0];
+                            ?>
+                                <span class="badge bg-danger">Window Live: <?= $monCount ?> Eligible (&lt; 5 Enrolled)</span>
+                                <div class="text-danger fw-semibold mt-1">
+                                    <?= htmlspecialchars($firstWin['Semester_Name'] . ' ' . $firstWin['Semester_Year'], ENT_QUOTES, 'UTF-8') ?>
+                                    (Starts in <?= (int)$firstWin['days_until_start'] ?> day<?= (int)$firstWin['days_until_start'] === 1 ? '' : 's' ?>)
+                                </div>
+                            <?php elseif (!empty($monActiveWins)): ?>
+                                <span class="badge bg-success">Window Live: 0 Low-Enrollment Sections</span>
+                            <?php else: ?>
+                                <span class="badge bg-secondary">Window Inactive</span>
+                                <?php if ($monNext): ?>
+                                    <div class="text-muted mt-1">
+                                        <?= htmlspecialchars($monNext['Semester_Name'] . ' ' . $monNext['Semester_Year'], ENT_QUOTES, 'UTF-8') ?>:
+                                        Starts <?= htmlspecialchars(date('M j, Y', strtotime((string)$monNext['Start_Date'])), ENT_QUOTES, 'UTF-8') ?>
+                                        &bull; Opens <?= htmlspecialchars(date('M j, Y', strtotime((string)$monNext['window_open_date'])), ENT_QUOTES, 'UTF-8') ?>
+                                    </div>
+                                <?php endif; ?>
+                            <?php endif; ?>
+                        </div>
+                        <a href="cancel_sections.php" class="btn <?= (!empty($monActiveWins) && $monCount > 0) ? 'btn-outline-danger' : 'btn-outline-primary' ?> btn-sm mt-2">
+                            Manage Cancellations &rarr;
+                        </a>
+                    </div>
+                </div>
+            </div>
+            <div class="col-md-4">
+                <div class="card h-100 shadow-sm border-0">
+                    <div class="card-body p-4 d-flex flex-column">
+                        <h5 class="fw-bold text-dark mb-2">Change Requests &amp; Audit Log</h5>
+                        <p class="text-secondary small flex-grow-1">
+                            Review pending student/faculty profile updates and post-deadline faculty grade change requests, and inspect the system audit trail.
+                        </p>
+                        <div class="d-flex flex-wrap gap-2 mb-2">
+                            <span class="badge <?= $pendingProfileCount > 0 ? 'bg-warning text-dark' : 'bg-secondary-subtle text-secondary border' ?>">
+                                Pending Profile: <?= $pendingProfileCount ?>
+                            </span>
+                            <span class="badge <?= $pendingGradeCount > 0 ? 'bg-danger' : 'bg-secondary-subtle text-secondary border' ?>">
+                                Pending Grade: <?= $pendingGradeCount ?>
+                            </span>
+                        </div>
                         <a href="manage_change_requests.php" class="btn btn-outline-primary btn-sm mt-2">
                             Review Requests &rarr;
                         </a>

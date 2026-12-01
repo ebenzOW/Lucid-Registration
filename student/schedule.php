@@ -24,6 +24,7 @@ $student_full_name = $profile['full_name'];
 $student_type      = $profile['Student_Type'] ?? 'Undergraduate';
 $department_name   = $profile['Department_Name'] ?? 'General Academics';
 $primary_major     = $profile['primary_major']['Major_Name'] ?? 'Undeclared';
+$secondary_major   = $profile['secondary_major']['Major_Name'] ?? null;
 $minor_name        = $profile['minor']['Minor_Name'] ?? 'None';
 
 // 2. Resolve Active Current & Upcoming Semesters
@@ -145,6 +146,9 @@ $course_count    = count($enrolledCourses);
                             <div class="fw-bold fs-6"><?= htmlspecialchars($student_full_name, ENT_QUOTES, 'UTF-8') ?></div>
                             <div class="text-secondary small">ID: <?= (int)$student_id ?></div>
                             <div class="small mt-1 text-muted">Major: <?= htmlspecialchars($primary_major, ENT_QUOTES, 'UTF-8') ?></div>
+                            <?php if ($secondary_major): ?>
+                                <div class="small text-muted">2nd Major: <?= htmlspecialchars($secondary_major, ENT_QUOTES, 'UTF-8') ?></div>
+                            <?php endif; ?>
                         </div>
                     </div>
                     <div class="col-md-3">
@@ -208,11 +212,19 @@ $course_count    = count($enrolledCourses);
                                     <th>Day / Time</th>
                                     <th>Building &amp; Room</th>
                                     <th>Instructor</th>
-                                    <th class="text-center">Status / Grade</th>
+                                    <th class="text-center">Midterm Grade</th>
+                                    <th class="text-center">Final / Status</th>
                                 </tr>
                             </thead>
                             <tbody>
-                                <?php foreach ($enrolledCourses as $sec): ?>
+                                <?php foreach ($enrolledCourses as $sec):
+                                    $secStatus = $sec['Status'] ?? 'Active';
+                                    $midGrade = trim((string)($sec['Midterm_Grade'] ?? ''));
+                                    $finGrade = trim((string)($sec['Grade'] ?? ''));
+                                    if ($finGrade === '') {
+                                        $finGrade = trim((string)($sec['Final_Grade'] ?? ''));
+                                    }
+                                ?>
                                     <tr>
                                         <td><strong><?= (int)$sec['CRN'] ?></strong></td>
                                         <td><span class="badge text-bg-light border"><?= htmlspecialchars($sec['Course_ID'], ENT_QUOTES, 'UTF-8') ?></span></td>
@@ -227,8 +239,26 @@ $course_count    = count($enrolledCourses);
                                         <td><?= htmlspecialchars($sec['Building_Name'] . ' ' . $sec['Room_NO'], ENT_QUOTES, 'UTF-8') ?></td>
                                         <td><?= renderFacultyLink($sec['Faculty_ID'] ?? 0, $sec['Instructor_Name'], '../') ?></td>
                                         <td class="text-center">
-                                            <?php if (!empty($sec['Grade'])): ?>
-                                                <span class="badge text-bg-success"><?= htmlspecialchars($sec['Grade'], ENT_QUOTES, 'UTF-8') ?></span>
+                                            <?php if ($midGrade !== ''): ?>
+                                                <span class="badge bg-info-subtle text-info-emphasis border border-info-subtle"><?= htmlspecialchars($midGrade, ENT_QUOTES, 'UTF-8') ?></span>
+                                            <?php else: ?>
+                                                <span class="text-muted">&mdash;</span>
+                                            <?php endif; ?>
+                                        </td>
+                                        <td class="text-center">
+                                            <?php if ($secStatus === 'Cancelled'): ?>
+                                                <span class="badge text-bg-danger">Cancelled</span>
+                                            <?php elseif ($finGrade !== ''):
+                                                $fgUpper = strtoupper($finGrade);
+                                                if ($fgUpper === 'F') {
+                                                    $fgBadgeClass = 'bg-danger';
+                                                } elseif (in_array($fgUpper, ['D', 'D+'], true)) {
+                                                    $fgBadgeClass = 'bg-warning text-dark';
+                                                } else {
+                                                    $fgBadgeClass = 'bg-success';
+                                                }
+                                            ?>
+                                                <span class="badge <?= $fgBadgeClass ?>"><?= htmlspecialchars($finGrade, ENT_QUOTES, 'UTF-8') ?></span>
                                             <?php elseif ($is_next_term || (!$is_current_term && !$is_past_sem)): ?>
                                                 <span class="badge text-bg-secondary">Registered</span>
                                             <?php else: ?>
@@ -242,7 +272,7 @@ $course_count    = count($enrolledCourses);
                                 <tr>
                                     <td colspan="5" class="fw-bold text-end">Total Scheduled Credits:</td>
                                     <td class="text-center fw-bold fs-6 text-success"><?= (int)$total_credits ?></td>
-                                    <td colspan="4"></td>
+                                    <td colspan="5"></td>
                                 </tr>
                             </tfoot>
                         </table>

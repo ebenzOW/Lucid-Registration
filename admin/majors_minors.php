@@ -525,9 +525,15 @@ $canWrite = ((int)($_SESSION['Security_Level'] ?? 1) >= 2);
             const deptVal = document.getElementById('filterDept').value.trim();
             const creditsVal = document.getElementById('filterCredits').value.trim();
 
+            const badgeMap = {
+                majorsTable: 'majorsBadgeCount',
+                minorsTable: 'minorsBadgeCount'
+            };
+
             ['majorsTable', 'minorsTable'].forEach(tableId => {
                 const table = document.getElementById(tableId);
                 if (!table) return;
+                let visibleCount = 0;
                 const rows = table.querySelectorAll('tbody tr[data-id]');
                 rows.forEach(row => {
                     const rowId = (row.getAttribute('data-id') || '').toLowerCase();
@@ -563,7 +569,13 @@ $canWrite = ((int)($_SESSION['Security_Level'] ?? 1) >= 2);
                     }
 
                     row.style.display = match ? '' : 'none';
+                    if (match) visibleCount++;
                 });
+
+                const badgeEl = document.getElementById(badgeMap[tableId]);
+                if (badgeEl) {
+                    badgeEl.textContent = String(visibleCount);
+                }
             });
         }
 

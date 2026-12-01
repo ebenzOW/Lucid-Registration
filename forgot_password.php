@@ -8,13 +8,13 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     $email = trim($_POST['user_email'] ?? '');
 
     if (!empty($email)) {
-        // Send reset code to email and save reset email in $_Session Cookies so that can be used to verify info
+        // Persist reset email in session and dispatch verification code
+        $_SESSION['reset_email'] = $email;
         sendPasswordResetCode($conn, $email);
-    
+
         $conn->close();
         header("Location: reset_password.php");
         exit;
-        
     } else {
         $error = "Please enter an email address.";
     }
@@ -22,18 +22,97 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 ?>
 <!DOCTYPE html>
 <html lang="en">
+
 <head>
     <meta charset="UTF-8">
-    <title>Forgot Password</title>
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Lucid University - Forgot Password</title>
+    <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" rel="stylesheet">
 </head>
-<body>
-    <h2>Forgot Password</h2>
 
-    <form action="forgot_password.php" method="POST">
-        <label>Enter your registered email:</label><br>
-        <?php if ($error): ?><p style="color: red;"><?= htmlspecialchars($error) ?></p><?php endif; ?>
-        <input type="email" name="user_email" required><br><br>
-        <button type="submit">Send Reset Code</button>
-    </form>
+<body class="bg-light d-flex flex-column min-vh-100">
+
+    <!-- Unified Public Top Navigation -->
+    <nav class="navbar navbar-expand-lg navbar-dark bg-dark shadow-sm">
+        <div class="container">
+            <a class="navbar-brand fw-bold" href="index.html">Lucid University</a>
+            <button class="navbar-toggler" type="button" data-bs-toggle="collapse" data-bs-target="#publicNav"
+                aria-controls="publicNav" aria-expanded="false" aria-label="Toggle navigation">
+                <span class="navbar-toggler-icon"></span>
+            </button>
+            <div class="collapse navbar-collapse" id="publicNav">
+                <ul class="navbar-nav ms-auto mb-2 mb-lg-0 align-items-lg-center">
+                    <li class="nav-item" id="Home">
+                        <a class="nav-link" href="index.html">Home</a>
+                    </li>
+                    <li class="nav-item" id="Departments">
+                        <a class="nav-link" href="view_departments.php">Departments</a>
+                    </li>
+                    <li class="nav-item" id="MasterSchedule">
+                        <a class="nav-link" href="master_schedule.php">Master Schedule</a>
+                    </li>
+                    <li class="nav-item" id="Login">
+                        <a class="btn btn-outline-light btn-sm ms-lg-2 px-3"
+                            href="login.php">Login</a>
+                    </li>
+                </ul>
+            </div>
+        </div>
+    </nav>
+
+    <!-- Main Forgot Password Card -->
+    <main class="container my-auto py-5">
+        <div class="row justify-content-center">
+            <div class="col-md-7 col-lg-5">
+                <div class="card shadow border-0 rounded-3">
+                    <div class="card-body p-4 p-md-5">
+                        <div class="text-center mb-4">
+                            <span class="badge bg-primary-subtle text-primary fw-semibold px-3 py-2 rounded-pill mb-2">
+                                Account Recovery
+                            </span>
+                            <h1 class="h3 fw-bold text-dark mb-1">Forgot Password</h1>
+                            <p class="text-secondary small mb-0">Enter your registered university email to receive a 6-digit verification code</p>
+                        </div>
+
+                        <?php if ($error): ?>
+                            <div class="alert alert-danger py-2 px-3 small" role="alert">
+                                <?= htmlspecialchars($error, ENT_QUOTES, 'UTF-8') ?>
+                            </div>
+                        <?php endif; ?>
+
+                        <form action="forgot_password.php" method="POST">
+                            <div class="mb-4">
+                                <label for="user_email" class="form-label fw-semibold small text-secondary">University Email</label>
+                                <input type="email" id="user_email" name="user_email" class="form-control form-control-lg fs-6"
+                                    placeholder="name@lucid.edu" autocomplete="email" required autofocus>
+                            </div>
+
+                            <div class="d-grid">
+                                <button type="submit" class="btn btn-primary btn-lg fw-semibold shadow-sm">
+                                    Send Reset Code
+                                </button>
+                            </div>
+                        </form>
+
+                        <hr class="my-4">
+                        <div class="text-center small text-secondary">
+                            Remembered your password?
+                            <a href="login.php" class="text-decoration-none fw-semibold">Back to Login</a>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </main>
+
+    <!-- Footer -->
+    <footer class="bg-white border-top py-3 mt-auto">
+        <div class="container text-center text-muted small">
+            &copy; 2026 Lucid University. All rights reserved.
+        </div>
+    </footer>
+
+    <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js"></script>
 </body>
+
 </html>

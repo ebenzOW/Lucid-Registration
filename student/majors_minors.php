@@ -93,13 +93,17 @@ while ($row = $mReqRes->fetch_assoc()) {
 }
 $mReqStmt->close();
 
-// Fetch All Minors
-$minorsStmt = $conn->prepare("
-    SELECT mn.Minor_ID, mn.Minor_Name, mn.No_Credits_Required, mn.Department_ID, d.Department_Name
+// Fetch Minors (Undergraduate view filters to Undergraduate-level minors only)
+$minorsSql = "
+    SELECT mn.Minor_ID, mn.Minor_Name, mn.Program_Level, mn.No_Credits_Required, mn.Department_ID, d.Department_Name
     FROM MINORS mn
     JOIN DEPARTMENT d ON mn.Department_ID = d.Department_ID
-    ORDER BY d.Department_Name ASC, mn.Minor_Name ASC
-");
+";
+if ($studentType === 'Undergraduate') {
+    $minorsSql .= " WHERE mn.Program_Level = 'Undergraduate'";
+}
+$minorsSql .= " ORDER BY d.Department_Name ASC, mn.Minor_Name ASC";
+$minorsStmt = $conn->prepare($minorsSql);
 $minorsStmt->execute();
 $allMinors = $minorsStmt->get_result()->fetch_all(MYSQLI_ASSOC);
 $minorsStmt->close();
@@ -363,8 +367,11 @@ $mnReqStmt->close();
 
                                 $canDeclareMinor = false;
                                 $minorReason = '';
+                                $minorLevel = trim((string)($mn['Program_Level'] ?? 'Undergraduate'));
                                 if ($studentType === 'Graduate') {
                                     $minorReason = 'Undergraduate Only';
+                                } elseif (strcasecmp($minorLevel, 'Undergraduate') !== 0) {
+                                    $minorReason = 'Graduate Level Minor';
                                 } elseif ($isMinorDeclared) {
                                     $minorReason = 'Already Declared';
                                 } elseif (count($currentMajorIds) >= 2) {

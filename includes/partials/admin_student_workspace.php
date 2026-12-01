@@ -76,7 +76,7 @@ $adminNavTabs = [
                 <a href="admin/manage_change_requests.php?search_user=<?= (int)$target_id ?>" class="btn btn-primary btn-sm">
                     Change Requests &amp; Audit Log
                 </a>
-                <a href="admin/view_users.php?view=undergrads" class="btn btn-outline-secondary btn-sm">
+                <a href="admin/view_users.php?view=<?= (($studentData['Student_Type'] ?? '') === 'Graduate') ? 'graduates' : 'undergrads' ?>" class="btn btn-outline-secondary btn-sm">
                     &larr; User Directory
                 </a>
                 <a href="admin/admin_dashboard.php" class="btn btn-outline-primary btn-sm">
@@ -418,12 +418,13 @@ $adminNavTabs = [
                                         <th>Instructor</th>
                                         <th class="text-center">Credits</th>
                                         <th class="text-center">Midterm Grade</th>
-                                        <th class="text-center">Final Exam Grade</th>
-                                        <th class="text-center">Overall Course Grade</th>
+                                        <th class="text-center">Final Grade</th>
                                     </tr>
                                 </thead>
                                 <tbody>
-                                    <?php foreach ($fallSchedule['courses'] as $c): ?>
+                                    <?php foreach ($fallSchedule['courses'] as $c):
+                                        $finalDisplay = !empty($c['Grade']) ? $c['Grade'] : ($c['Final_Grade'] ?? '');
+                                    ?>
                                         <tr>
                                             <td><strong><?= (int)$c['CRN'] ?></strong></td>
                                             <td>
@@ -440,15 +441,11 @@ $adminNavTabs = [
                                                 <?php endif; ?>
                                             </td>
                                             <td class="text-center">
-                                                <?php if (!empty($c['Final_Grade'])): ?>
-                                                    <span class="badge bg-primary fs-6"><?= htmlspecialchars($c['Final_Grade'], ENT_QUOTES, 'UTF-8') ?></span>
-                                                <?php else: ?>
-                                                    <span class="text-muted">&mdash;</span>
-                                                <?php endif; ?>
-                                            </td>
-                                            <td class="text-center">
-                                                <?php if (!empty($c['Grade'])): ?>
-                                                    <span class="badge bg-success fs-6"><?= htmlspecialchars($c['Grade'], ENT_QUOTES, 'UTF-8') ?></span>
+                                                <?php if (!empty($finalDisplay)):
+                                                    $fdUp = strtoupper(trim((string)$finalDisplay));
+                                                    $fdBadge = ($fdUp === 'F') ? 'bg-danger' : (in_array($fdUp, ['D', 'D+'], true) ? 'bg-warning text-dark' : 'bg-success');
+                                                ?>
+                                                    <span class="badge <?= $fdBadge ?> fs-6"><?= htmlspecialchars($finalDisplay, ENT_QUOTES, 'UTF-8') ?></span>
                                                 <?php else: ?>
                                                     <span class="badge bg-secondary-subtle text-secondary">In Progress</span>
                                                 <?php endif; ?>

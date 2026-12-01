@@ -88,6 +88,7 @@ if (!$currentSem && $selected_sem_id > 0) {
 $semester_label = $currentSem ? ($currentSem['Semester_Name'] . ' ' . $currentSem['Semester_Year']) : ($activeTerms['upcoming_label'] ?? 'Selected Term');
 $is_reg_open    = $currentSem ? (bool)$currentSem['is_reg_open'] : false;
 $is_drop_open   = $currentSem ? (bool)$currentSem['is_drop_open'] : false;
+$is_active_sem  = (!empty($currentSem['Start_Date']) && !empty($currentSem['End_Date']) && date('Y-m-d') >= $currentSem['Start_Date'] && date('Y-m-d') <= $currentSem['End_Date']);
 
 // 4. Fetch Currently Enrolled Courses for the Selected Semester via reusable helper
 $scheduleData = getStudentScheduleBySemester($conn, $student_id, $selected_sem_id);
@@ -95,6 +96,13 @@ $enrolledCourses = $scheduleData['courses'];
 $enrolledCrns = $scheduleData['crns'];
 $enrolledCourseIds = $scheduleData['course_ids'];
 $total_enrolled_credits = $scheduleData['total_credits'];
+
+$active_enrolled_count = 0;
+foreach ($enrolledCourses as $ec) {
+    if (($ec['Status'] ?? 'Active') === 'Active') {
+        $active_enrolled_count++;
+    }
+}
 
 $timeSlotConflictMap = getTimeSlotConflictMap($conn);
 $enrolledActiveSlotInfo = [];
@@ -118,20 +126,21 @@ $filterCrn        = isset($_GET['crn']) ? filter_var($_GET['crn'], FILTER_VALIDA
 $filterSection    = (isset($_GET['section']) && trim($_GET['section']) !== '') ? trim($_GET['section']) : null;
 $filterTimeSlot   = isset($_GET['time_slot_id']) ? filter_var($_GET['time_slot_id'], FILTER_VALIDATE_INT) : null;
 $filterInstructor = isset($_GET['instructor']) ? trim($_GET['instructor']) : '';
-$filterCredits    = isset($_GET['credits']) ? (trim($_GET['credits']) !== '' ? filter_var($_GET['credits'], FILTER_VALIDATE_INT) : '') : '';
-$filterOpenOnly   = !empty($_GET['open_only']);
+$filterCredits         = isset($_GET['credits']) ? (trim($_GET['credits']) !== '' ? filter_var($_GET['credits'], FILTER_VALIDATE_INT) : '') : '';
+$filterMinOpenSeatsRaw = isset($_GET['min_open_seats']) ? trim((string)$_GET['min_open_seats']) : '';
+$filterMinOpenSeats    = ($filterMinOpenSeatsRaw !== '' && filter_var($filterMinOpenSeatsRaw, FILTER_VALIDATE_INT) !== false && (int)$filterMinOpenSeatsRaw >= 0) ? (int)$filterMinOpenSeatsRaw : '';
 
 $searchFilters = [
-    'semester_id'  => $selected_sem_id,
-    'dept'         => $filterDept,
-    'course_type'  => $filterCourseType,
-    'search'       => $filterSearch,
-    'crn'          => $filterCrn,
-    'section'      => $filterSection,
-    'time_slot_id' => $filterTimeSlot,
-    'instructor'   => $filterInstructor,
-    'credits'      => ($filterCredits !== '' ? $filterCredits : null),
-    'open_only'    => $filterOpenOnly,
+    'semester_id'    => $selected_sem_id,
+    'dept'           => $filterDept,
+    'course_type'    => $filterCourseType,
+    'search'         => $filterSearch,
+    'crn'            => $filterCrn,
+    'section'        => $filterSection,
+    'time_slot_id'   => $filterTimeSlot,
+    'instructor'     => $filterInstructor,
+    'credits'        => ($filterCredits !== '' ? $filterCredits : null),
+    'min_open_seats' => ($filterMinOpenSeats !== '' ? $filterMinOpenSeats : null),
 ];
 
 $catalogSections = searchMasterSchedule($conn, $searchFilters);
@@ -174,12 +183,14 @@ unset($_SESSION['flash_error'], $_SESSION['flash_success']);
         <?php if ($flashSuccess): ?>
             <div class="alert alert-success alert-dismissible fade show" role="alert">
                 <strong>Success:</strong> <?= htmlspecialchars($flashSuccess, ENT_QUOTES, 'UTF-8') ?>
+                <button type="button" class="btn-close" data-bs-dismiss="alert" aria-label="Close"></button>
             </div>
         <?php endif; ?>
 
         <?php if ($flashError): ?>
             <div class="alert alert-danger alert-dismissible fade show" role="alert">
                 <strong>Registration Notice:</strong> <?= htmlspecialchars($flashError, ENT_QUOTES, 'UTF-8') ?>
+                <button type="button" class="btn-close" data-bs-dismiss="alert" aria-label="Close"></button>
             </div>
         <?php endif; ?>
 
@@ -310,11 +321,15 @@ unset($_SESSION['flash_error'], $_SESSION['flash_success']);
                                         <td><?= renderFacultyLink($sec['Faculty_ID'] ?? 0, $sec['Instructor_Name'], '../') ?></td>
                                         <td class="text-end pe-3">
                                             <!-- Plain HTML POST Form to drop_action.php -->
-                                            <form method="POST" action="drop_action.php" class="d-inline">
+                                            <?php
+                                                $isLastActiveCourseInActiveSem = ($is_active_sem && ($sec['Status'] ?? 'Active') === 'Active' && $active_enrolled_count <= 1);
+                                                $canClickDrop = ($is_drop_open && ($sec['Status'] ?? 'Active') === 'Active' && !$isLastActiveCourseInActiveSem);
+                                            ?>
+                                            <form method="POST" action="drop_action.php" class="d-inline" onsubmit="return confirm('Drop this course section? Any attendance or grade records for this section will be permanently removed.');">
                                                 <input type="hidden" name="csrf_token" value="<?= escapeHtml($regCsrfToken) ?>">
                                                 <input type="hidden" name="crn" value="<?= (int)$sec['CRN'] ?>">
                                                 <input type="hidden" name="semester" value="<?= (int)$selected_sem_id ?>">
-                                                <button type="submit" class="btn btn-sm btn-outline-danger" <?= !$is_drop_open ? 'disabled' : '' ?>>
+                                                <button type="submit" class="btn btn-sm btn-outline-danger"<?= $isLastActiveCourseInActiveSem ? ' title="Cannot drop your last remaining course in an active semester."' : '' ?> <?= $canClickDrop ? '' : 'disabled' ?>>
                                                     Drop
                                                 </button>
                                             </form>
@@ -383,7 +398,7 @@ unset($_SESSION['flash_error'], $_SESSION['flash_success']);
                         </div>
                         <div class="col-md-2">
                             <label for="filter-credits" class="form-label small fw-bold">Credits</label>
-                            <input type="number" name="credits" id="filter-credits" min="1" max="6" class="form-control form-control-sm" value="<?= htmlspecialchars((string)($filterCredits ?? 4)) ?>">
+                            <input type="number" name="credits" id="filter-credits" min="1" max="6" class="form-control form-control-sm" placeholder="Any" value="<?= htmlspecialchars((string)($filterCredits ?? ''), ENT_QUOTES, 'UTF-8') ?>">
                         </div>
                         <div class="col-md-3">
                             <label for="filter-time-slot" class="form-label small fw-bold">Day / Period</label>
@@ -400,17 +415,13 @@ unset($_SESSION['flash_error'], $_SESSION['flash_success']);
                             <label for="filter-instructor" class="form-label small fw-bold">Instructor</label>
                             <input type="text" name="instructor" id="filter-instructor" class="form-control form-control-sm" placeholder="e.g. Knuth, Lovelace" value="<?= htmlspecialchars($filterInstructor, ENT_QUOTES, 'UTF-8') ?>">
                         </div>
-                        <div class="col-md-2 pb-1">
-                            <div class="form-check">
-                                <input class="form-check-input" type="checkbox" name="open_only" value="1" id="filter-open-only" <?= $filterOpenOnly ? 'checked' : '' ?>>
-                                <label class="form-check-label small fw-bold" for="filter-open-only">
-                                    Open seats only
-                                </label>
-                            </div>
+                        <div class="col-md-2">
+                            <label for="filter-min-open-seats" class="form-label small fw-bold">Min Open Seats</label>
+                            <input type="number" name="min_open_seats" id="filter-min-open-seats" min="0" class="form-control form-control-sm" placeholder="Any" value="<?= htmlspecialchars((string)$filterMinOpenSeats, ENT_QUOTES, 'UTF-8') ?>">
                         </div>
                         <div class="col-md-4 d-flex gap-2">
                             <button type="submit" class="btn btn-sm btn-primary flex-grow-1">Filter Catalog</button>
-                            <?php if ($filterDept || $filterCourseType !== '' || $filterSearch !== '' || $filterCrn || $filterSection !== null || $filterTimeSlot || $filterInstructor !== '' || ($filterCredits !== '' && $filterCredits != 4) || $filterOpenOnly || (isset($_GET['semester']) && $_GET['semester'] != $selected_sem_id)): ?>
+                            <?php if ($filterDept || $filterCourseType !== '' || $filterSearch !== '' || $filterCrn || $filterSection !== null || $filterTimeSlot || $filterInstructor !== '' || $filterCredits !== '' || ($filterMinOpenSeats !== '' && $filterMinOpenSeats > 0) || (isset($_GET['semester']) && $_GET['semester'] != $selected_sem_id)): ?>
                                 <a href="register.php?semester=<?= (int)$selected_sem_id ?>" class="btn btn-sm btn-outline-secondary">Reset</a>
                             <?php endif; ?>
                             <a href="master_schedule.php?semester=<?= (int)$selected_sem_id ?>" class="btn btn-sm btn-outline-info">Master Schedule</a>

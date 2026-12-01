@@ -60,7 +60,7 @@ if ($departmentId === null || $departmentId === false) {
                 <span class="navbar-toggler-icon"></span>
             </button>
             <div class="collapse navbar-collapse" id="publicNav">
-                <ul class="navbar-nav ms-auto mb-2 mb-lg-0">
+                <ul class="navbar-nav ms-auto mb-2 mb-lg-0 align-items-lg-center">
                     <li class="nav-item">
                         <a class="nav-link" href="index.html">Home</a>
                     </li>
@@ -71,7 +71,7 @@ if ($departmentId === null || $departmentId === false) {
                         <a class="nav-link" href="master_schedule.php">Master Schedule</a>
                     </li>
                     <li class="nav-item">
-                        <a class="nav-link btn btn-outline-light btn-sm ms-lg-2 px-3 text-white" href="login.php">Login</a>
+                        <a class="btn btn-outline-light btn-sm ms-lg-2 px-3" href="login.php">Login</a>
                     </li>
                 </ul>
             </div>

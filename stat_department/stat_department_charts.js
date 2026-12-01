@@ -154,7 +154,7 @@ dashboardChartConfigs.forEach((config) => {
         options.scales.y.beginAtZero = false;
     }
 
-    // Both GPA charts use a fixed 0–4 scale on their numerical axis.
+    // All GPA charts use a fixed 0–4 scale on their numerical axis.
     // Horizontal bars have values on x; vertical bars have values on y.
     if (isGpaChart) {
         const valueAxis = isHorizontal ? options.scales.x : options.scales.y;

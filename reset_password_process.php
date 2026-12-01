@@ -3,7 +3,9 @@ session_start();
 require_once 'db_connect.php';
 
 if ($_SERVER["REQUEST_METHOD"] === "POST") {
-    $email       = trim($_SESSION['reset_email'] ?? '');
+    $sessionEmail = trim((string)($_SESSION['reset_email'] ?? ''));
+    $postEmail    = trim((string)($_POST['user_email'] ?? ''));
+    $email        = ($sessionEmail !== '') ? $sessionEmail : $postEmail;
     $code        = trim($_POST['reset_code'] ?? '');
     $newPassword = $_POST['new_password'] ?? '';
     $confirmPass = $_POST['confirm_password'] ?? '';

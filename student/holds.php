@@ -72,7 +72,7 @@ $has_active_holds = !empty($holds);
             <div class="alert alert-danger border-2 shadow-sm p-3 mb-4" role="alert">
                 <h5 class="alert-heading fw-bold mb-1">Notice: Active Registration Restriction</h5>
                 <p class="mb-0">
-                    Your account has <strong><?= count($holds) ?></strong> active hold(s). Active holds prevent course registration and add/drop actions. 
+                    Your account has <strong><?= count($holds) ?></strong> active hold(s). Active holds prevent new course registrations (you may still drop courses before the drop deadline). 
                     Per university policy, <strong>only an Administrator or the designated department can remove account holds</strong>.
                 </p>
             </div>

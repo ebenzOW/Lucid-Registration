@@ -81,7 +81,7 @@ $potentialElectives = array_values(array_filter(
                     </div>
                     <p class="small text-secondary">
                         Other courses in this department that aren't marked as required for this program.
-                        Your database does not confirm whether these count toward elective requirements.
+                        Check your Degree Audit or consult an academic advisor to confirm elective eligibility.
                     </p>
                     <?php if (empty($potentialElectives)): ?>
                         <p class="text-secondary mb-0">No additional department courses are listed.</p>

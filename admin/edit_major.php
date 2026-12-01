@@ -240,9 +240,23 @@ $canWrite = ((int)($_SESSION['Security_Level'] ?? 1) >= 2);
                                         <td class="small text-secondary"><?= htmlspecialchars($rc['Department_Name']) ?></td>
                                         <td class="text-center font-monospace fw-semibold"><?= (int)$rc['Course_Credits'] ?></td>
                                         <td class="text-center font-monospace">
-                                            <span class="badge bg-primary-subtle text-primary border border-primary-subtle px-2">
-                                                Grade <?= htmlspecialchars($rc['Min_Grade']) ?>
-                                            </span>
+                                            <?php if ($canWrite): ?>
+                                                <form action="majors_minors_process.php" method="POST" class="d-inline-flex align-items-center justify-content-center gap-1">
+                                                    <input type="hidden" name="action" value="update_major_requirement">
+                                                    <input type="hidden" name="major_id" value="<?= (int)$major['Major_ID'] ?>">
+                                                    <input type="hidden" name="course_id" value="<?= htmlspecialchars($rc['Course_ID'], ENT_QUOTES, 'UTF-8') ?>">
+                                                    <select name="min_grade" class="form-select form-select-sm w-auto" aria-label="Minimum grade for <?= htmlspecialchars($rc['Course_ID'], ENT_QUOTES, 'UTF-8') ?>">
+                                                        <?php foreach (['A', 'A-', 'B+', 'B', 'B-', 'C+', 'C', 'C-'] as $gOpt): ?>
+                                                            <option value="<?= $gOpt ?>" <?= (strtoupper(trim((string)$rc['Min_Grade'])) === $gOpt) ? 'selected' : '' ?>><?= $gOpt ?></option>
+                                                        <?php endforeach; ?>
+                                                    </select>
+                                                    <button type="submit" class="btn btn-outline-primary btn-sm">Update</button>
+                                                </form>
+                                            <?php else: ?>
+                                                <span class="badge bg-primary-subtle text-primary border border-primary-subtle px-2">
+                                                    Grade <?= htmlspecialchars($rc['Min_Grade']) ?>
+                                                </span>
+                                            <?php endif; ?>
                                         </td>
                                         <?php if ($canWrite): ?>
                                             <td class="text-end pe-4">
@@ -284,10 +298,14 @@ $canWrite = ((int)($_SESSION['Security_Level'] ?? 1) >= 2);
                         </div>
                         <div class="col-md-3">
                             <select name="min_grade" class="form-select form-select-sm" required>
-                                <option value="C" selected>Min Grade: C</option>
-                                <option value="B">Min Grade: B (Graduate standard)</option>
                                 <option value="A">Min Grade: A</option>
-                                <option value="D">Min Grade: D</option>
+                                <option value="A-">Min Grade: A-</option>
+                                <option value="B+">Min Grade: B+</option>
+                                <option value="B">Min Grade: B</option>
+                                <option value="B-">Min Grade: B-</option>
+                                <option value="C+">Min Grade: C+</option>
+                                <option value="C" selected>Min Grade: C</option>
+                                <option value="C-">Min Grade: C-</option>
                             </select>
                         </div>
                         <div class="col-md-3">

@@ -21,6 +21,7 @@ if ($_SERVER["REQUEST_METHOD"] !== "POST") {
 
 $action = trim($_POST['action'] ?? '');
 $inTransaction = false;
+$validReqGrades = ['A', 'A-', 'B+', 'B', 'B-', 'C+', 'C', 'C-'];
 
 try {
     // 1. Enforce admin write permission (Security Level >= 2)
@@ -134,6 +135,9 @@ try {
         if ($major_id <= 0 || empty($course_id)) {
             throw new Exception("Valid Major and Course ID are required.");
         }
+        if (!in_array($min_grade, $validReqGrades, true)) {
+            throw new Exception("Minimum grade requirement cannot be set lower than C-.");
+        }
 
         $conn->begin_transaction();
         $inTransaction = true;
@@ -154,6 +158,36 @@ try {
         $conn->commit();
         $inTransaction = false;
         $_SESSION['success_message'] = "Course requirement {$course_id} (Min Grade: {$min_grade}) added to major!";
+        header("Location: edit_major.php?id=" . $major_id);
+        exit;
+
+    } elseif ($action === 'update_major_requirement') {
+        $major_id  = isset($_POST['major_id']) ? (int)$_POST['major_id'] : 0;
+        $course_id = strtoupper(trim($_POST['course_id'] ?? ''));
+        $min_grade = strtoupper(trim($_POST['min_grade'] ?? 'C'));
+
+        if ($major_id <= 0 || empty($course_id)) {
+            throw new Exception("Valid Major and Course ID are required.");
+        }
+        if (!in_array($min_grade, $validReqGrades, true)) {
+            throw new Exception("Minimum grade requirement cannot be set lower than C-.");
+        }
+
+        $conn->begin_transaction();
+        $inTransaction = true;
+
+        $updStmt = $conn->prepare("UPDATE MAJOR_REQUIREMENTS SET Min_Grade = ? WHERE Major_ID = ? AND Course_ID = ?");
+        $updStmt->bind_param("sis", $min_grade, $major_id, $course_id);
+        if (!$updStmt->execute()) {
+            throw new Exception("Failed to update major requirement: " . $updStmt->error);
+        }
+        $updStmt->close();
+
+        logAdminActivity($conn, $admin_id, 'Requirement', "{$major_id}:{$course_id}", 'Update', "Updated {$course_id} Min Grade to {$min_grade} for Major #{$major_id}");
+
+        $conn->commit();
+        $inTransaction = false;
+        $_SESSION['success_message'] = "Course requirement {$course_id} minimum grade updated to {$min_grade}.";
         header("Location: edit_major.php?id=" . $major_id);
         exit;
 
@@ -291,6 +325,9 @@ try {
         if ($minor_id <= 0 || empty($course_id)) {
             throw new Exception("Valid Minor and Course ID are required.");
         }
+        if (!in_array($min_grade, $validReqGrades, true)) {
+            throw new Exception("Minimum grade requirement cannot be set lower than C-.");
+        }
 
         $conn->begin_transaction();
         $inTransaction = true;
@@ -311,6 +348,36 @@ try {
         $conn->commit();
         $inTransaction = false;
         $_SESSION['success_message'] = "Course requirement {$course_id} (Min Grade: {$min_grade}) added to minor!";
+        header("Location: edit_minor.php?id=" . $minor_id);
+        exit;
+
+    } elseif ($action === 'update_minor_requirement') {
+        $minor_id  = isset($_POST['minor_id']) ? (int)$_POST['minor_id'] : 0;
+        $course_id = strtoupper(trim($_POST['course_id'] ?? ''));
+        $min_grade = strtoupper(trim($_POST['min_grade'] ?? 'C'));
+
+        if ($minor_id <= 0 || empty($course_id)) {
+            throw new Exception("Valid Minor and Course ID are required.");
+        }
+        if (!in_array($min_grade, $validReqGrades, true)) {
+            throw new Exception("Minimum grade requirement cannot be set lower than C-.");
+        }
+
+        $conn->begin_transaction();
+        $inTransaction = true;
+
+        $updStmt = $conn->prepare("UPDATE MINOR_REQUIREMENTS SET Min_Grade = ? WHERE Minor_ID = ? AND Course_ID = ?");
+        $updStmt->bind_param("sis", $min_grade, $minor_id, $course_id);
+        if (!$updStmt->execute()) {
+            throw new Exception("Failed to update minor requirement: " . $updStmt->error);
+        }
+        $updStmt->close();
+
+        logAdminActivity($conn, $admin_id, 'Requirement', "{$minor_id}:{$course_id}", 'Update', "Updated {$course_id} Min Grade to {$min_grade} for Minor #{$minor_id}");
+
+        $conn->commit();
+        $inTransaction = false;
+        $_SESSION['success_message'] = "Course requirement {$course_id} minimum grade updated to {$min_grade}.";
         header("Location: edit_minor.php?id=" . $minor_id);
         exit;
 
@@ -350,7 +417,17 @@ try {
         $inTransaction = false;
     }
     $_SESSION['error_message'] = $e->getMessage();
-    header("Location: majors_minors.php");
+
+    $redirectTarget = 'majors_minors.php';
+    $errMajorId = isset($_POST['major_id']) ? (int)$_POST['major_id'] : 0;
+    $errMinorId = isset($_POST['minor_id']) ? (int)$_POST['minor_id'] : 0;
+    if (in_array($action, ['update_major', 'add_major_requirement', 'update_major_requirement', 'delete_major_requirement'], true) && $errMajorId > 0) {
+        $redirectTarget = 'edit_major.php?id=' . $errMajorId;
+    } elseif (in_array($action, ['update_minor', 'add_minor_requirement', 'update_minor_requirement', 'delete_minor_requirement'], true) && $errMinorId > 0) {
+        $redirectTarget = 'edit_minor.php?id=' . $errMinorId;
+    }
+
+    header("Location: " . $redirectTarget);
     exit;
 }
 

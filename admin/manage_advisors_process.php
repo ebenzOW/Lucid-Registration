@@ -266,7 +266,7 @@ try {
         $assignedCount = 0;
         $skippedCount  = 0;
 
-        foreach ($cleanStudentIds as $sid) {
+        foreach ($newStudentsToAssign as $sid) {
             // Verify student department affiliation
             $stuDeptIds = [];
             $stuDeptStmt->bind_param("i", $sid);

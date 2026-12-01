@@ -281,6 +281,73 @@ function hasPrerequisiteCycle(mysqli $conn, string $course_id, string $candidate
 }
 
 /**
+ * Extract the trailing 3-digit course number from a Course_ID (e.g. 'CS375' -> 375).
+ */
+function extractCourseNumber(string $courseId): ?int {
+    if (preg_match('/(\d{3})$/', trim($courseId), $m)) {
+        return (int)$m[1];
+    }
+    return null;
+}
+
+/**
+ * Validate and deduplicate prerequisite Course_IDs for create/update course operations.
+ */
+function validateCoursePrerequisites(
+    mysqli $conn,
+    string $courseId,
+    string $courseType,
+    ?int $courseNum,
+    mixed $rawPrereqIds,
+    bool $checkCycle = false
+): array {
+    if (!is_array($rawPrereqIds)) {
+        return [];
+    }
+
+    $chkStmt = $conn->prepare("SELECT Course_ID, Course_Type FROM COURSES WHERE Course_ID = ?");
+    $cleanPrereqs = [];
+
+    try {
+        foreach ($rawPrereqIds as $pidRaw) {
+            $pid = strtoupper(trim((string)$pidRaw));
+            if ($pid === '') {
+                continue;
+            }
+            if ($pid === $courseId) {
+                throw new Exception("A course cannot have itself as a prerequisite.");
+            }
+
+            $chkStmt->bind_param("s", $pid);
+            $chkStmt->execute();
+            $pRow = $chkStmt->get_result()->fetch_assoc();
+
+            if (!$pRow) {
+                throw new Exception("Prerequisite course '{$pid}' was not found in the catalog.");
+            }
+            if ($courseType === 'Undergraduate' && $pRow['Course_Type'] === 'Graduate') {
+                throw new Exception("An Undergraduate course cannot require a Graduate prerequisite course ({$pid}).");
+            }
+
+            $prereqNum = extractCourseNumber($pid);
+            if ($courseNum !== null && ($prereqNum === null || $prereqNum >= $courseNum)) {
+                throw new Exception("Prerequisite '{$pid}' (#" . ($prereqNum ?? '?') . ") must have a lower course number than '{$courseId}' (#{$courseNum}).");
+            }
+
+            if ($checkCycle && hasPrerequisiteCycle($conn, $courseId, $pid)) {
+                throw new Exception("Prerequisite dependency cycle detected: adding '{$pid}' would create a circular dependency involving '{$courseId}'.");
+            }
+
+            $cleanPrereqs[] = $pid;
+        }
+    } finally {
+        $chkStmt->close();
+    }
+
+    return array_values(array_unique($cleanPrereqs));
+}
+
+/**
  * Search course sections in COURSE_SECTIONS using dynamic parameterized filters.
  */
 function searchMasterSchedule(mysqli $conn, array $filters = []): array {
@@ -356,8 +423,12 @@ function searchMasterSchedule(mysqli $conn, array $filters = []): array {
         $types .= "i";
     }
 
-    // 10. open_only
-    if (!empty($filters['open_only'])) {
+    // 10. min_open_seats / open_only
+    if (isset($filters['min_open_seats']) && $filters['min_open_seats'] !== '' && is_numeric($filters['min_open_seats']) && (int)$filters['min_open_seats'] > 0) {
+        $where[] = "cs.Available_seats >= ?";
+        $params[] = (int)$filters['min_open_seats'];
+        $types .= "i";
+    } elseif (!empty($filters['open_only'])) {
         $where[] = "cs.Available_seats > 0";
     }
 
@@ -454,6 +525,186 @@ function isWithinGradeWindow($targetDateStr, $hours = 72): bool {
     $endTs = $startTs + ((int)$hours * 3600);
     $now = time();
     return ($now >= $startTs && $now <= $endTs);
+}
+
+/**
+ * Return true only after the grade submission window (start date + hours) has expired.
+ */
+function isGradeWindowExpired(?string $targetDateStr, int $hours = 72): bool {
+    if (empty($targetDateStr)) {
+        return false;
+    }
+    $datePart = substr(trim((string)$targetDateStr), 0, 10);
+    $startTs = strtotime($datePart . ' 00:00:00');
+    if ($startTs === false) {
+        return false;
+    }
+    $endTs = $startTs + ((int)$hours * 3600);
+    return time() > $endTs;
+}
+
+/**
+ * Return true while today's date is strictly before the chronologically next semester's Start_Date.
+ */
+function isBeforeNextSemesterStart(mysqli $conn, int $currentSemId): bool {
+    $curStmt = $conn->prepare("SELECT Start_Date FROM SEMESTER WHERE Semester_ID = ?");
+    $curStmt->bind_param("i", $currentSemId);
+    $curStmt->execute();
+    $curRow = $curStmt->get_result()->fetch_assoc();
+    $curStmt->close();
+
+    if (!$curRow || empty($curRow['Start_Date'])) {
+        return false;
+    }
+
+    $nextStmt = $conn->prepare("SELECT MIN(Start_Date) AS next_start FROM SEMESTER WHERE Start_Date > ?");
+    $nextStmt->bind_param("s", $curRow['Start_Date']);
+    $nextStmt->execute();
+    $nextRow = $nextStmt->get_result()->fetch_assoc();
+    $nextStmt->close();
+
+    $nextStart = $nextRow['next_start'] ?? null;
+    if (empty($nextStart)) {
+        return true;
+    }
+    return date('Y-m-d') < $nextStart;
+}
+
+/**
+ * Monitor upcoming semesters currently within the final 10-day low-enrollment cancellation window.
+ */
+function getLowEnrollmentCancellationMonitor(mysqli $conn): array {
+    $winStmt = $conn->prepare("
+        SELECT s.Semester_ID, s.Semester_Name, s.Semester_Year, s.Start_Date, s.End_Date,
+               DATEDIFF(s.Start_Date, CURRENT_DATE()) AS days_until_start
+        FROM SEMESTER s
+        WHERE s.Start_Date > CURRENT_DATE()
+          AND CURRENT_DATE() >= DATE_SUB(s.Start_Date, INTERVAL 10 DAY)
+        ORDER BY s.Start_Date ASC
+    ");
+    $winStmt->execute();
+    $activeWindows = $winStmt->get_result()->fetch_all(MYSQLI_ASSOC);
+    $winStmt->close();
+
+    foreach ($activeWindows as &$win) {
+        $win['Semester_ID'] = (int)$win['Semester_ID'];
+        $win['Semester_Year'] = (int)$win['Semester_Year'];
+        $win['days_until_start'] = (int)$win['days_until_start'];
+    }
+    unset($win);
+
+    $cancellableCount = 0;
+    if (!empty($activeWindows)) {
+        $cntStmt = $conn->prepare("
+            SELECT COUNT(*) AS cnt
+            FROM COURSE_SECTIONS cs
+            JOIN SEMESTER s ON cs.Semester_ID = s.Semester_ID
+            LEFT JOIN (
+                SELECT CRN, COUNT(*) AS enrolled_cnt
+                FROM ENROLLMENT
+                GROUP BY CRN
+            ) ec ON ec.CRN = cs.CRN
+            WHERE s.Start_Date > CURRENT_DATE()
+              AND CURRENT_DATE() >= DATE_SUB(s.Start_Date, INTERVAL 10 DAY)
+              AND COALESCE(cs.Status, 'Active') = 'Active'
+              AND COALESCE(ec.enrolled_cnt, 0) < 5
+        ");
+        $cntStmt->execute();
+        $cancellableCount = (int)($cntStmt->get_result()->fetch_assoc()['cnt'] ?? 0);
+        $cntStmt->close();
+    }
+
+    $nextStmt = $conn->prepare("
+        SELECT s.Semester_ID, s.Semester_Name, s.Semester_Year, s.Start_Date,
+               DATE_SUB(s.Start_Date, INTERVAL 10 DAY) AS window_open_date,
+               DATEDIFF(s.Start_Date, CURRENT_DATE()) AS days_until_start
+        FROM SEMESTER s
+        WHERE s.Start_Date > CURRENT_DATE()
+        ORDER BY s.Start_Date ASC
+        LIMIT 1
+    ");
+    $nextStmt->execute();
+    $nextUpcoming = $nextStmt->get_result()->fetch_assoc() ?: null;
+    $nextStmt->close();
+
+    if ($nextUpcoming) {
+        $nextUpcoming['Semester_ID'] = (int)$nextUpcoming['Semester_ID'];
+        $nextUpcoming['Semester_Year'] = (int)$nextUpcoming['Semester_Year'];
+        $nextUpcoming['days_until_start'] = (int)$nextUpcoming['days_until_start'];
+    }
+
+    return [
+        'active_windows'    => $activeWindows,
+        'cancellable_count' => $cancellableCount,
+        'next_upcoming'     => $nextUpcoming,
+    ];
+}
+
+/**
+ * Fetch active upcoming-semester sections inside the final 10-day window with fewer than 5 enrolled students.
+ */
+function getCancellableLowEnrollmentSections(mysqli $conn, ?int $semesterId = null): array {
+    $sql = "
+        SELECT cs.CRN, cs.Course_ID, cs.Section_Number,
+               c.Course_Name, c.Course_Type, c.Course_Credits,
+               dept.Department_Name,
+               cs.Faculty_ID,
+               COALESCE(CONCAT(u_fac.User_FName, ' ', u_fac.User_LName), 'Staff') AS Instructor_Name,
+               ts.Time_Slot_Day, p.Start_Time, p.End_Time,
+               b.Building_Name, r.Room_NO, r.Room_Type,
+               cs.Available_seats,
+               COALESCE(ec.enrolled_cnt, 0) AS Enrolled_Count,
+               (COALESCE(ec.enrolled_cnt, 0) + cs.Available_seats) AS Allowed_Seats,
+               s.Semester_ID, s.Semester_Name, s.Semester_Year, s.Start_Date,
+               DATEDIFF(s.Start_Date, CURRENT_DATE()) AS days_until_start
+        FROM COURSE_SECTIONS cs
+        JOIN COURSES c ON cs.Course_ID = c.Course_ID
+        LEFT JOIN DEPARTMENT dept ON c.Department_ID = dept.Department_ID
+        JOIN TIME_SLOT ts ON cs.Time_Slot_ID = ts.Time_Slot_ID
+        JOIN PERIOD p ON ts.Period_ID = p.Period_ID
+        JOIN ROOM r ON cs.Room_ID = r.Room_ID
+        JOIN BUILDING b ON r.Building_ID = b.Building_ID
+        JOIN SEMESTER s ON cs.Semester_ID = s.Semester_ID
+        LEFT JOIN FACULTY f ON cs.Faculty_ID = f.Faculty_ID
+        LEFT JOIN `USER` u_fac ON f.Faculty_ID = u_fac.User_ID
+        LEFT JOIN (
+            SELECT CRN, COUNT(*) AS enrolled_cnt
+            FROM ENROLLMENT
+            GROUP BY CRN
+        ) ec ON ec.CRN = cs.CRN
+        WHERE s.Start_Date > CURRENT_DATE()
+          AND CURRENT_DATE() >= DATE_SUB(s.Start_Date, INTERVAL 10 DAY)
+          AND COALESCE(cs.Status, 'Active') = 'Active'
+          AND COALESCE(ec.enrolled_cnt, 0) < 5
+    ";
+    if ($semesterId !== null) {
+        $sql .= " AND cs.Semester_ID = ?";
+    }
+    $sql .= " ORDER BY s.Start_Date ASC, Enrolled_Count ASC, c.Course_ID ASC, cs.Section_Number ASC";
+
+    $stmt = $conn->prepare($sql);
+    if ($semesterId !== null) {
+        $stmt->bind_param("i", $semesterId);
+    }
+    $stmt->execute();
+    $rows = $stmt->get_result()->fetch_all(MYSQLI_ASSOC);
+    $stmt->close();
+
+    foreach ($rows as &$row) {
+        $row['CRN'] = (int)$row['CRN'];
+        $row['Section_Number'] = (int)$row['Section_Number'];
+        $row['Course_Credits'] = (int)$row['Course_Credits'];
+        $row['Faculty_ID'] = (int)$row['Faculty_ID'];
+        $row['Available_seats'] = (int)$row['Available_seats'];
+        $row['Enrolled_Count'] = (int)$row['Enrolled_Count'];
+        $row['Allowed_Seats'] = (int)$row['Allowed_Seats'];
+        $row['Semester_ID'] = (int)$row['Semester_ID'];
+        $row['Semester_Year'] = (int)$row['Semester_Year'];
+        $row['days_until_start'] = (int)$row['days_until_start'];
+    }
+    unset($row);
+
+    return $rows;
 }
 
 /**

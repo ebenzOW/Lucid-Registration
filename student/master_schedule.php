@@ -41,7 +41,7 @@ $is_past_sem   = isPastSemester($semInfo);
 $semester_name = $semInfo ? ($semInfo['Semester_Name'] . ' ' . $semInfo['Semester_Year']) : ("Term " . $selected_sem_id);
 $is_reg_open   = $semInfo ? (bool)$semInfo['is_reg_open'] : false;
 
-// 4. Extract Search Filter Inputs (credits defaults to 4)
+// 4. Extract Search Filter Inputs
 $filterCrn        = isset($_GET['crn']) ? filter_var($_GET['crn'], FILTER_VALIDATE_INT) : null;
 $filterDept       = isset($_GET['dept']) ? filter_var($_GET['dept'], FILTER_VALIDATE_INT) : null;
 $filterCourseType = isset($_GET['course_type']) && in_array($_GET['course_type'], ['Undergraduate', 'Graduate'], true) ? $_GET['course_type'] : '';
@@ -50,21 +50,22 @@ $filterSection    = (isset($_GET['section']) && trim($_GET['section']) !== '') ?
 $filterTimeSlot   = isset($_GET['time_slot_id']) ? filter_var($_GET['time_slot_id'], FILTER_VALIDATE_INT) : null;
 $filterInstructor = isset($_GET['instructor']) ? trim($_GET['instructor']) : '';
 $filterRoom       = isset($_GET['room']) ? trim($_GET['room']) : '';
-$filterCredits    = isset($_GET['credits']) ? (trim($_GET['credits']) !== '' ? filter_var($_GET['credits'], FILTER_VALIDATE_INT) : '') : '';
-$filterOpenOnly   = (!$is_past_sem && !empty($_GET['open_only']));
+$filterCredits         = isset($_GET['credits']) ? (trim($_GET['credits']) !== '' ? filter_var($_GET['credits'], FILTER_VALIDATE_INT) : '') : '';
+$filterMinOpenSeatsRaw = (!$is_past_sem && isset($_GET['min_open_seats'])) ? trim((string)$_GET['min_open_seats']) : '';
+$filterMinOpenSeats    = ($filterMinOpenSeatsRaw !== '' && filter_var($filterMinOpenSeatsRaw, FILTER_VALIDATE_INT) !== false && (int)$filterMinOpenSeatsRaw >= 0) ? (int)$filterMinOpenSeatsRaw : '';
 
 $searchFilters = [
-    'semester_id'  => $selected_sem_id,
-    'crn'          => $filterCrn,
-    'dept'         => $filterDept,
-    'course_type'  => $filterCourseType,
-    'search'       => $filterSearch,
-    'section'      => $filterSection,
-    'time_slot_id' => $filterTimeSlot,
-    'instructor'   => $filterInstructor,
-    'room'         => $filterRoom,
-    'credits'      => ($filterCredits !== '' ? $filterCredits : null),
-    'open_only'    => $filterOpenOnly,
+    'semester_id'    => $selected_sem_id,
+    'crn'            => $filterCrn,
+    'dept'           => $filterDept,
+    'course_type'    => $filterCourseType,
+    'search'         => $filterSearch,
+    'section'        => $filterSection,
+    'time_slot_id'   => $filterTimeSlot,
+    'instructor'     => $filterInstructor,
+    'room'           => $filterRoom,
+    'credits'        => ($filterCredits !== '' ? $filterCredits : null),
+    'min_open_seats' => ($filterMinOpenSeats !== '' ? $filterMinOpenSeats : null),
 ];
 
 // 5. Query Master Schedule Results
@@ -79,7 +80,7 @@ $enrolledCourseIds = $mySchedule['course_ids'];
 // Check if any filters are active (beyond semester selection)
 $hasActiveFilters = ($filterCrn || $filterDept || $filterCourseType !== '' || $filterSearch !== '' || $filterSection !== null ||
                      $filterTimeSlot || $filterInstructor !== '' || $filterRoom !== '' ||
-                     ($filterCredits !== '' && $filterCredits != 4) || $filterOpenOnly);
+                     $filterCredits !== '' || ($filterMinOpenSeats !== '' && $filterMinOpenSeats > 0));
 ?>
 <!DOCTYPE html>
 <html lang="en">
@@ -191,18 +192,16 @@ $hasActiveFilters = ($filterCrn || $filterDept || $filterCourseType !== '' || $f
                         </div>
                         <div class="col-md-2">
                             <label for="filter-credits" class="form-label small fw-bold">Credits</label>
-                            <input type="number" name="credits" id="filter-credits" min="1" max="6" class="form-control form-control-sm" value="<?= htmlspecialchars((string)($filterCredits ?? 4)) ?>">
+                            <input type="number" name="credits" id="filter-credits" min="1" max="6" class="form-control form-control-sm" placeholder="Any" value="<?= htmlspecialchars((string)($filterCredits ?? ''), ENT_QUOTES, 'UTF-8') ?>">
                         </div>
 
-                        <!-- Row 3: Checkbox & Submit / Reset Buttons -->
+                        <!-- Row 3: Min Open Seats & Submit / Reset Buttons -->
                         <div class="col-12 d-flex flex-wrap justify-content-between align-items-center pt-2 border-top">
                             <div>
                                 <?php if (!$is_past_sem): ?>
-                                    <div class="form-check">
-                                        <input class="form-check-input" type="checkbox" name="open_only" value="1" id="filter-open-only" <?= $filterOpenOnly ? 'checked' : '' ?>>
-                                        <label class="form-check-label small fw-bold" for="filter-open-only">
-                                            Show only sections with open seats available
-                                        </label>
+                                    <div class="d-flex align-items-center gap-2">
+                                        <label for="filter-min-open-seats" class="form-label small fw-bold mb-0 text-nowrap">Min Open Seats</label>
+                                        <input type="number" name="min_open_seats" id="filter-min-open-seats" min="0" class="form-control form-control-sm" style="max-width: 110px;" placeholder="Any" value="<?= htmlspecialchars((string)$filterMinOpenSeats, ENT_QUOTES, 'UTF-8') ?>">
                                     </div>
                                 <?php endif; ?>
                             </div>

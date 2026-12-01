@@ -62,10 +62,15 @@ try {
         throw new Exception("Course section CRN {$crn} does not exist.");
     }
 
+    $secStatus = (string)($sec['Status'] ?? 'Active');
+    if (in_array($secStatus, ['Cancelled', 'Past'], true)) {
+        throw new Exception("Sections with status '{$secStatus}' cannot be modified.");
+    }
+
     $activeTerms  = getActiveSemesters($conn, true);
     $currentSemId = $activeTerms['current_id'];
     $semId        = (int)$sec['Semester_ID'];
-    $isPast       = isPastSemester($sec) || (($sec['Status'] ?? '') === 'Past');
+    $isPast       = isPastSemester($sec);
     $isCurrent    = (!$isPast && classifySemester($sec, $currentSemId) === 'Current');
     $isFuture     = (!$isPast && !$isCurrent);
     $enrolledCount = (int)$sec['Enrolled_Count'];
@@ -75,15 +80,14 @@ try {
         throw new Exception("Sections belonging to historical terms cannot be modified.");
     }
 
-    $newFacultyId = filter_input(INPUT_POST, 'faculty_id', FILTER_VALIDATE_INT);
-    $newRoomId    = trim($_POST['room_id'] ?? '');
+    $newFacultyId = filter_var($_POST['faculty_id'] ?? null, FILTER_VALIDATE_INT);
 
-    if (!$newFacultyId || empty($newRoomId)) {
-        throw new Exception("Please select both a valid instructor and an assigned room.");
+    if (!$newFacultyId) {
+        throw new Exception("Please select a valid instructor.");
     }
 
     if ($isCurrent) {
-        // Current Semester: Time slot, seats, and status are fixed
+        // Current Semester: Room, time slot, seats, and status are locked; only Instructor re-assignment is allowed
         $targetTimeSlotId = (int)$sec['Time_Slot_ID'];
 
         // Validate Instructor
@@ -132,48 +136,24 @@ try {
             }
         }
 
-        // Validate Room Capacity & Conflict (if changing room)
-        if (strcasecmp($newRoomId, (string)$sec['Room_ID']) !== 0) {
-            $rCapStmt = $conn->prepare("
-                SELECT COALESCE(l.Lecture_Seats, lab.Lab_Stations, 0) AS Room_Capacity
-                FROM ROOM r
-                LEFT JOIN LECTURE l ON r.Room_ID = l.Lecture_ID
-                LEFT JOIN LAB lab ON r.Room_ID = lab.Lab_ID
-                WHERE r.Room_ID = ?
-            ");
-            $rCapStmt->bind_param("s", $newRoomId);
-            $rCapStmt->execute();
-            $rCapRow = $rCapStmt->get_result()->fetch_assoc();
-            $rCapStmt->close();
-
-            if (!$rCapRow) {
-                throw new Exception("Selected room record does not exist.");
-            }
-
-            $roomCap = (int)$rCapRow['Room_Capacity'];
-            if ($roomCap < $enrolledCount) {
-                throw new Exception("The selected room capacity ({$roomCap}) cannot accommodate current enrollments ({$enrolledCount}).");
-            }
-
-            if (hasRoomTimeConflict($conn, $newRoomId, $semId, $targetTimeSlotId, $crn, true)) {
-                throw new Exception("The selected room is already reserved by another section in an overlapping time slot.");
-            }
-        }
-
-        // Execute Update
-        $upStmt = $conn->prepare("UPDATE COURSE_SECTIONS SET Faculty_ID = ?, Room_ID = ? WHERE CRN = ?");
-        $upStmt->bind_param("isi", $newFacultyId, $newRoomId, $crn);
+        // Execute Update (Faculty_ID only; Room_ID remains locked)
+        $upStmt = $conn->prepare("UPDATE COURSE_SECTIONS SET Faculty_ID = ? WHERE CRN = ?");
+        $upStmt->bind_param("ii", $newFacultyId, $crn);
         $upStmt->execute();
         $upStmt->close();
 
-        $activityDetails = "Course {$sec['Course_ID']} Sec {$sec['Section_Number']} (Sem {$semId}, Faculty {$newFacultyId}, Room {$newRoomId})";
+        $activityDetails = "Course {$sec['Course_ID']} Sec {$sec['Section_Number']} (Sem {$semId}, Faculty {$newFacultyId}; Room {$sec['Room_ID']} locked)";
 
     } elseif ($isFuture) {
-        // Future Semester: Instructor, Room, Time Slot, Seat Capacity, and Status can be modified
-        $newTimeSlotId   = filter_input(INPUT_POST, 'time_slot_id', FILTER_VALIDATE_INT);
-        $seatCapacity    = filter_input(INPUT_POST, 'seat_capacity', FILTER_VALIDATE_INT);
-        $newStatus       = trim($_POST['status'] ?? 'Active');
+        // Future Semester: Instructor, Room, Time Slot, and Seat Capacity can be modified (cancellations use cancel_sections.php)
+        $newRoomId       = trim($_POST['room_id'] ?? '');
+        $newTimeSlotId   = filter_var($_POST['time_slot_id'] ?? null, FILTER_VALIDATE_INT);
+        $seatCapacity    = filter_var($_POST['seat_capacity'] ?? null, FILTER_VALIDATE_INT);
         $minAllowedCapacity = max(5, $enrolledCount);
+
+        if (empty($newRoomId)) {
+            throw new Exception("Please select both a valid instructor and an assigned room.");
+        }
 
         if (!$newTimeSlotId) {
             throw new Exception("Please select a valid scheduled time slot.");
@@ -182,9 +162,6 @@ try {
             throw new Exception("Total seat capacity must be configured between {$minAllowedCapacity} and 10 (currently enrolled: {$enrolledCount}).");
         }
         $newAvailableSeats = $seatCapacity - $enrolledCount;
-        if (!in_array($newStatus, ['Active', 'Cancelled'], true)) {
-            $newStatus = 'Active';
-        }
 
         // Validate Instructor Department
         $drStmt = $conn->prepare("SELECT 1 FROM DEPARTMENT_ROSTER WHERE Faculty_ID = ? AND Department_ID = ?");
@@ -197,95 +174,93 @@ try {
             throw new Exception("The selected instructor does not belong to the course's academic department.");
         }
 
-        // Validate Instructor Load (if active)
-        if ($newStatus === 'Active') {
-            $fTypeStmt = $conn->prepare("SELECT Faculty_Type FROM FACULTY WHERE Faculty_ID = ? FOR UPDATE");
-            $fTypeStmt->bind_param("i", $newFacultyId);
-            $fTypeStmt->execute();
-            $facTypeRow = $fTypeStmt->get_result()->fetch_assoc();
-            $fTypeStmt->close();
+        // Validate Instructor Load
+        $fTypeStmt = $conn->prepare("SELECT Faculty_Type FROM FACULTY WHERE Faculty_ID = ? FOR UPDATE");
+        $fTypeStmt->bind_param("i", $newFacultyId);
+        $fTypeStmt->execute();
+        $facTypeRow = $fTypeStmt->get_result()->fetch_assoc();
+        $fTypeStmt->close();
 
-            if (!$facTypeRow) {
-                throw new Exception("Selected faculty member not found.");
-            }
-
-            $isFT = (stripos($facTypeRow['Faculty_Type'] ?? '', 'Full') !== false);
-            $maxLoad = $isFT ? 2 : 1;
-
-            $loadStmt = $conn->prepare("
-                SELECT COUNT(*) AS load_count
-                FROM COURSE_SECTIONS
-                WHERE Faculty_ID = ? AND Semester_ID = ? AND CRN != ? AND COALESCE(Status, 'Active') <> 'Cancelled'
-            ");
-            $loadStmt->bind_param("iii", $newFacultyId, $semId, $crn);
-            $loadStmt->execute();
-            $curLoad = (int)($loadStmt->get_result()->fetch_assoc()['load_count'] ?? 0);
-            $loadStmt->close();
-
-            if ($curLoad >= $maxLoad) {
-                throw new Exception("The selected instructor has reached maximum teaching capacity ({$maxLoad} sections) for this term.");
-            }
-
-            // Validate Time Slot Existence
-            $tsExistStmt = $conn->prepare("
-                SELECT 1
-                FROM TIME_SLOT ts
-                JOIN TIME_SLOT_DAY tsd ON ts.Time_Slot_ID = tsd.Time_Slot_ID
-                WHERE ts.Time_Slot_ID = ?
-                LIMIT 1
-            ");
-            $tsExistStmt->bind_param("i", $newTimeSlotId);
-            $tsExistStmt->execute();
-            $tsValid = (bool)$tsExistStmt->get_result()->fetch_row();
-            $tsExistStmt->close();
-
-            if (!$tsValid) {
-                throw new Exception("Selected time slot does not exist or has no assigned days.");
-            }
-
-            // Validate Instructor Time Slot Overlap
-            if (hasFacultyTimeConflict($conn, (int)$newFacultyId, $semId, (int)$newTimeSlotId, $crn, true)) {
-                throw new Exception("The selected instructor already has another section scheduled in an overlapping time slot.");
-            }
-
-            // Validate Room Capacity & Conflict
-            $rCapStmt = $conn->prepare("
-                SELECT COALESCE(l.Lecture_Seats, lab.Lab_Stations, 0) AS Room_Capacity
-                FROM ROOM r
-                LEFT JOIN LECTURE l ON r.Room_ID = l.Lecture_ID
-                LEFT JOIN LAB lab ON r.Room_ID = lab.Lab_ID
-                WHERE r.Room_ID = ?
-            ");
-            $rCapStmt->bind_param("s", $newRoomId);
-            $rCapStmt->execute();
-            $rCapRow = $rCapStmt->get_result()->fetch_assoc();
-            $rCapStmt->close();
-
-            if (!$rCapRow) {
-                throw new Exception("Selected room record does not exist.");
-            }
-
-            $roomCap = (int)$rCapRow['Room_Capacity'];
-            if ($roomCap < $seatCapacity) {
-                throw new Exception("The selected room capacity ({$roomCap}) is smaller than configured total seat capacity ({$seatCapacity}).");
-            }
-
-            if (hasRoomTimeConflict($conn, $newRoomId, $semId, (int)$newTimeSlotId, $crn, true)) {
-                throw new Exception("The selected room is already reserved by another section in an overlapping time slot.");
-            }
+        if (!$facTypeRow) {
+            throw new Exception("Selected faculty member not found.");
         }
 
-        // Execute Update
+        $isFT = (stripos($facTypeRow['Faculty_Type'] ?? '', 'Full') !== false);
+        $maxLoad = $isFT ? 2 : 1;
+
+        $loadStmt = $conn->prepare("
+            SELECT COUNT(*) AS load_count
+            FROM COURSE_SECTIONS
+            WHERE Faculty_ID = ? AND Semester_ID = ? AND CRN != ? AND COALESCE(Status, 'Active') <> 'Cancelled'
+        ");
+        $loadStmt->bind_param("iii", $newFacultyId, $semId, $crn);
+        $loadStmt->execute();
+        $curLoad = (int)($loadStmt->get_result()->fetch_assoc()['load_count'] ?? 0);
+        $loadStmt->close();
+
+        if ($curLoad >= $maxLoad) {
+            throw new Exception("The selected instructor has reached maximum teaching capacity ({$maxLoad} sections) for this term.");
+        }
+
+        // Validate Time Slot Existence
+        $tsExistStmt = $conn->prepare("
+            SELECT 1
+            FROM TIME_SLOT ts
+            JOIN TIME_SLOT_DAY tsd ON ts.Time_Slot_ID = tsd.Time_Slot_ID
+            WHERE ts.Time_Slot_ID = ?
+            LIMIT 1
+        ");
+        $tsExistStmt->bind_param("i", $newTimeSlotId);
+        $tsExistStmt->execute();
+        $tsValid = (bool)$tsExistStmt->get_result()->fetch_row();
+        $tsExistStmt->close();
+
+        if (!$tsValid) {
+            throw new Exception("Selected time slot does not exist or has no assigned days.");
+        }
+
+        // Validate Instructor Time Slot Overlap
+        if (hasFacultyTimeConflict($conn, (int)$newFacultyId, $semId, (int)$newTimeSlotId, $crn, true)) {
+            throw new Exception("The selected instructor already has another section scheduled in an overlapping time slot.");
+        }
+
+        // Validate Room Capacity & Conflict
+        $rCapStmt = $conn->prepare("
+            SELECT COALESCE(l.Lecture_Seats, lab.Lab_Stations, 0) AS Room_Capacity
+            FROM ROOM r
+            LEFT JOIN LECTURE l ON r.Room_ID = l.Lecture_ID
+            LEFT JOIN LAB lab ON r.Room_ID = lab.Lab_ID
+            WHERE r.Room_ID = ?
+        ");
+        $rCapStmt->bind_param("s", $newRoomId);
+        $rCapStmt->execute();
+        $rCapRow = $rCapStmt->get_result()->fetch_assoc();
+        $rCapStmt->close();
+
+        if (!$rCapRow) {
+            throw new Exception("Selected room record does not exist.");
+        }
+
+        $roomCap = (int)$rCapRow['Room_Capacity'];
+        if ($roomCap < $seatCapacity) {
+            throw new Exception("The selected room capacity ({$roomCap}) is smaller than configured total seat capacity ({$seatCapacity}).");
+        }
+
+        if (hasRoomTimeConflict($conn, $newRoomId, $semId, (int)$newTimeSlotId, $crn, true)) {
+            throw new Exception("The selected room is already reserved by another section in an overlapping time slot.");
+        }
+
+        // Execute Update (Status remains immutable here; low-enrollment cancellations use cancel_sections_process.php)
         $upStmt = $conn->prepare("
             UPDATE COURSE_SECTIONS
-            SET Faculty_ID = ?, Room_ID = ?, Time_Slot_ID = ?, Available_seats = ?, Status = ?
+            SET Faculty_ID = ?, Room_ID = ?, Time_Slot_ID = ?, Available_seats = ?
             WHERE CRN = ?
         ");
-        $upStmt->bind_param("isiisi", $newFacultyId, $newRoomId, $newTimeSlotId, $newAvailableSeats, $newStatus, $crn);
+        $upStmt->bind_param("isiii", $newFacultyId, $newRoomId, $newTimeSlotId, $newAvailableSeats, $crn);
         $upStmt->execute();
         $upStmt->close();
 
-        $activityDetails = "Course {$sec['Course_ID']} Sec {$sec['Section_Number']} (Sem {$semId}, Faculty {$newFacultyId}, Room {$newRoomId}, Slot {$newTimeSlotId}, Capacity {$seatCapacity}, Open Seats {$newAvailableSeats}, Status {$newStatus})";
+        $activityDetails = "Course {$sec['Course_ID']} Sec {$sec['Section_Number']} (Sem {$semId}, Faculty {$newFacultyId}, Room {$newRoomId}, Slot {$newTimeSlotId}, Capacity {$seatCapacity}, Open Seats {$newAvailableSeats})";
     }
 
     logAdminActivity($conn, $admin_id, 'Course Section', $crn, 'Update', $activityDetails ?? "Updated CRN {$crn} (Sem {$semId})");

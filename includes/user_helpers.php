@@ -298,20 +298,33 @@ function createStudent(mysqli $conn, int $userID, array $data): void
     // Automatically assign default department major in STUDENT_MAJORS and optional eligible advisor
     if ($departmentID) {
         if ($studentType === "Undergraduate") {
-            $majorId = 100 + ($departmentID * 2) - 1;
+            $programLevel = 'Undergraduate';
         } else {
             $gradProg = strtoupper(trim((string)($data["grad_program"] ?? '')));
-            if (str_contains($gradProg, 'PHD')) {
-                $majorId = 124 + $departmentID;
-            } else {
-                $majorId = 100 + ($departmentID * 2);
-            }
+            $programLevel = (str_contains($gradProg, 'PHD') || str_contains($gradProg, 'PH.D'))
+                ? 'Ph.D.'
+                : 'Graduate';
         }
 
-        $mStmt = $conn->prepare("INSERT INTO STUDENT_MAJORS (Major_ID, Student_ID) VALUES (?, ?)");
-        $mStmt->bind_param("ii", $majorId, $userID);
-        $mStmt->execute();
-        $mStmt->close();
+        $lookupStmt = $conn->prepare("
+            SELECT Major_ID
+            FROM MAJORS
+            WHERE Department_ID = ? AND Program_Level = ?
+            ORDER BY Major_ID ASC
+            LIMIT 1
+        ");
+        $lookupStmt->bind_param("is", $departmentID, $programLevel);
+        $lookupStmt->execute();
+        $majorRow = $lookupStmt->get_result()->fetch_assoc();
+        $lookupStmt->close();
+
+        if ($majorRow && !empty($majorRow['Major_ID'])) {
+            $majorId = (int)$majorRow['Major_ID'];
+            $mStmt = $conn->prepare("INSERT INTO STUDENT_MAJORS (Major_ID, Student_ID) VALUES (?, ?)");
+            $mStmt->bind_param("ii", $majorId, $userID);
+            $mStmt->execute();
+            $mStmt->close();
+        }
 
         if (!empty($data["advisor_id"])) {
             $advisorId = (int)$data["advisor_id"];

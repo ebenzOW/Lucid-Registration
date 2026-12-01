@@ -539,7 +539,9 @@ $advisingKpiStmt->close();
                                                        <?= $canWrite ? '' : 'disabled' ?>>
                                             </td>
                                             <td>
-                                                <div class="fw-bold text-dark"><?= htmlspecialchars($fullName) ?></div>
+                                                <div class="fw-bold">
+                                                    <a href="../user_profile.php?user_id=<?= (int)$s['Student_ID'] ?>" class="fw-bold text-primary text-decoration-none"><?= htmlspecialchars($fullName) ?></a>
+                                                </div>
                                                 <div class="small text-secondary font-monospace">ID: <?= $s['Student_ID'] ?></div>
                                                 <div class="small text-muted"><?= htmlspecialchars($s['Student_Email']) ?></div>
                                             </td>
@@ -564,7 +566,7 @@ $advisingKpiStmt->close();
                                                     <?php foreach ($s['Advisors'] as $adv): ?>
                                                         <div class="p-2 mb-1 bg-white border rounded shadow-sm">
                                                             <div class="fw-semibold text-dark">
-                                                                Prof. <?= htmlspecialchars($adv['Faculty_FName'] . ' ' . $adv['Faculty_LName']) ?>
+                                                                <a href="../user_profile.php?user_id=<?= (int)$adv['Faculty_ID'] ?>" class="fw-semibold text-primary text-decoration-none">Prof. <?= htmlspecialchars($adv['Faculty_FName'] . ' ' . $adv['Faculty_LName']) ?></a>
                                                                 <span class="badge bg-info-subtle text-info border border-info-subtle ms-1 font-monospace">
                                                                     ID: <?= $adv['Faculty_ID'] ?>
                                                                 </span>
@@ -576,7 +578,11 @@ $advisingKpiStmt->close();
                                                                 Assigned: <?= htmlspecialchars($adv['Date_Assigned']) ?>
                                                             </div>
                                                             <?php if ($canWrite): ?>
-                                                                <form action="manage_advisors_process.php" method="POST" class="mt-1 m-0 d-inline" onsubmit="return confirm('Are you sure you want to remove Prof. <?= htmlspecialchars($adv['Faculty_FName'] . ' ' . $adv['Faculty_LName']) ?> as advisor for <?= htmlspecialchars($fullName) ?>?');">
+                                                                <?php
+                                                                    // Why: json_encode() + htmlspecialchars() safely encodes apostrophes and quotes inside inline HTML event attributes.
+                                                                    $removeConfirm = 'Are you sure you want to remove Prof. ' . $adv['Faculty_FName'] . ' ' . $adv['Faculty_LName'] . ' as advisor for ' . $fullName . '?';
+                                                                ?>
+                                                                <form action="manage_advisors_process.php" method="POST" class="mt-1 m-0 d-inline" onsubmit="return confirm(<?= htmlspecialchars(json_encode($removeConfirm), ENT_QUOTES, 'UTF-8') ?>);">
                                                                     <input type="hidden" name="action" value="unassign">
                                                                     <input type="hidden" name="student_id" value="<?= $s['Student_ID'] ?>">
                                                                     <input type="hidden" name="faculty_id" value="<?= $adv['Faculty_ID'] ?>">
@@ -596,8 +602,8 @@ $advisingKpiStmt->close();
                                             </td>
                                             <td class="text-end pe-3">
                                                 <?php if ($canWrite): ?>
-                                                    <button type="button" class="btn btn-primary btn-sm" 
-                                                            onclick="openSingleAssignModal(<?= $s['Student_ID'] ?>, '<?= htmlspecialchars(addslashes($fullName)) ?>', '<?= $deptAttr ?>')">
+                                                    <button type="button" class="btn btn-primary btn-sm"
+                                                            onclick="openSingleAssignModal(<?= (int)$s['Student_ID'] ?>, <?= htmlspecialchars(json_encode($fullName), ENT_QUOTES, 'UTF-8') ?>, <?= htmlspecialchars(json_encode($deptAttr), ENT_QUOTES, 'UTF-8') ?>)">
                                                         Assign Advisor &rarr;
                                                     </button>
                                                 <?php else: ?>
@@ -692,7 +698,9 @@ $advisingKpiStmt->close();
                                             data-depts="<?= $deptAttr ?>"
                                             data-status="<?= $statusKey ?>">
                                             <td>
-                                                <div class="fw-bold text-dark">Prof. <?= htmlspecialchars($fullName) ?></div>
+                                                <div class="fw-bold">
+                                                    <a href="../user_profile.php?user_id=<?= (int)$f['Faculty_ID'] ?>" class="fw-bold text-primary text-decoration-none">Prof. <?= htmlspecialchars($fullName) ?></a>
+                                                </div>
                                                 <div class="small text-secondary font-monospace">ID: <?= $f['Faculty_ID'] ?> &bull; Office: <?= htmlspecialchars($f['Office_ID']) ?></div>
                                                 <div class="small text-muted"><?= htmlspecialchars($f['User_Email']) ?></div>
                                             </td>
@@ -782,14 +790,20 @@ $advisingKpiStmt->close();
                                                                         <?php foreach ($f['Advisees'] as $stuAdv): ?>
                                                                             <tr>
                                                                                 <td class="font-monospace"><?= $stuAdv['Student_ID'] ?></td>
-                                                                                <td class="fw-semibold"><?= htmlspecialchars($stuAdv['Student_FName'] . ' ' . $stuAdv['Student_LName']) ?></td>
+                                                                                <td class="fw-semibold">
+                                                                                    <a href="../user_profile.php?user_id=<?= (int)$stuAdv['Student_ID'] ?>" class="fw-semibold text-primary text-decoration-none"><?= htmlspecialchars($stuAdv['Student_FName'] . ' ' . $stuAdv['Student_LName']) ?></a>
+                                                                                </td>
                                                                                 <td><?= htmlspecialchars($stuAdv['Student_Email']) ?></td>
                                                                                 <td><?= htmlspecialchars($stuAdv['Student_Type']) ?> (<?= (int)$stuAdv['Student_Year'] ?>)</td>
                                                                                 <td><?= htmlspecialchars($stuAdv['Majors_List'] ?? $stuAdv['Student_Home_Dept']) ?></td>
                                                                                 <td class="small text-muted"><?= htmlspecialchars($stuAdv['Date_Assigned']) ?></td>
                                                                                 <?php if ($canWrite): ?>
                                                                                     <td class="text-end">
-                                                                                        <form action="manage_advisors_process.php" method="POST" class="m-0 d-inline" onsubmit="return confirm('Remove student <?= htmlspecialchars($stuAdv['Student_FName'] . ' ' . $stuAdv['Student_LName']) ?> from this advisor?');">
+                                                                                        <?php
+                                                                                            // Why: json_encode() + htmlspecialchars() safely encodes apostrophes and quotes inside inline HTML event attributes.
+                                                                                            $unassignConfirm = 'Remove student ' . $stuAdv['Student_FName'] . ' ' . $stuAdv['Student_LName'] . ' from this advisor?';
+                                                                                        ?>
+                                                                                        <form action="manage_advisors_process.php" method="POST" class="m-0 d-inline" onsubmit="return confirm(<?= htmlspecialchars(json_encode($unassignConfirm), ENT_QUOTES, 'UTF-8') ?>);">
                                                                                             <input type="hidden" name="action" value="unassign">
                                                                                             <input type="hidden" name="faculty_id" value="<?= $f['Faculty_ID'] ?>">
                                                                                             <input type="hidden" name="student_id" value="<?= $stuAdv['Student_ID'] ?>">

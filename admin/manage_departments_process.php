@@ -57,6 +57,7 @@ try {
     // -------------------------------------------------------------------------
     if ($action === 'create' || $action === 'update') {
         $name = trim((string) ($_POST['department_name'] ?? ''));
+        $coursePrefix = strtoupper(trim((string) ($_POST['course_prefix'] ?? '')));
         $email = trim((string) ($_POST['department_email'] ?? ''));
         $phone = trim((string) ($_POST['department_phone'] ?? ''));
         $office = trim((string) ($_POST['office_id'] ?? ''));
@@ -84,6 +85,9 @@ try {
         }
 
         if ($action === 'create') {
+            if (!preg_match('/^[A-Z]{2,5}$/', $coursePrefix)) {
+                throw new DomainException('Course Prefix must be 2 to 5 uppercase letters (e.g. CS, MATH).');
+            }
             // A brand-new department has no roster members yet; enforce department membership before Chair appointment.
             if ($chairId !== null) {
                 throw new DomainException('A Department Chair must already belong to the department roster. Create the department first, add faculty to its Department Roster, and then assign a Chair.');
@@ -99,6 +103,15 @@ try {
             $stmt->close();
             if ($alreadyExists) {
                 throw new DomainException('That Department ID is already in use. Choose a different ID.');
+            }
+
+            $prefixChk = $conn->prepare('SELECT Department_Name FROM DEPARTMENT WHERE Course_Prefix = ? FOR UPDATE');
+            $prefixChk->bind_param('s', $coursePrefix);
+            $prefixChk->execute();
+            $prefixOwner = $prefixChk->get_result()->fetch_assoc();
+            $prefixChk->close();
+            if ($prefixOwner) {
+                throw new DomainException("Course Prefix '{$coursePrefix}' is already assigned to {$prefixOwner['Department_Name']}. Each department must have a unique Course Prefix.");
             }
 
             if ($officeId !== null) {
@@ -122,9 +135,9 @@ try {
             }
 
             $stmt = $conn->prepare('INSERT INTO DEPARTMENT
-                (Department_ID, Department_Name, Department_Email, Department_Phone, Office_ID, Chair_ID)
-                VALUES (?, ?, ?, ?, ?, ?)');
-            $stmt->bind_param('issssi', $departmentId, $name, $email, $phone, $officeId, $chairId);
+                (Department_ID, Department_Name, Course_Prefix, Department_Email, Department_Phone, Office_ID, Chair_ID)
+                VALUES (?, ?, ?, ?, ?, ?, ?)');
+            $stmt->bind_param('isssssi', $departmentId, $name, $coursePrefix, $email, $phone, $officeId, $chairId);
             $stmt->execute();
             $stmt->close();
 
@@ -134,24 +147,51 @@ try {
                 'DEPARTMENT',
                 $departmentId,
                 'Create',
-                "Created department '{$name}' (Office: " . ($officeId ?? 'None') . ")"
+                "Created department '{$name}' (Prefix: {$coursePrefix}, Office: " . ($officeId ?? 'None') . ")"
             );
 
             $conn->commit();
             $inTransaction = false;
-            $success = "Department “{$name}” created successfully. Open its details page to assign faculty to the Department Roster.";
+            $success = "Department “{$name}” (Prefix: {$coursePrefix}) created successfully. Open its details page to assign faculty to the Department Roster.";
         } else {
             $conn->begin_transaction();
             $inTransaction = true;
 
             // Lock department record first.
-            $stmt = $conn->prepare('SELECT Department_Name, Chair_ID FROM DEPARTMENT WHERE Department_ID = ? FOR UPDATE');
+            $stmt = $conn->prepare('SELECT Department_Name, Course_Prefix, Chair_ID FROM DEPARTMENT WHERE Department_ID = ? FOR UPDATE');
             $stmt->bind_param('i', $departmentId);
             $stmt->execute();
             $deptExisting = $stmt->get_result()->fetch_assoc();
             $stmt->close();
             if (!$deptExisting) {
                 throw new DomainException('That department does not exist.');
+            }
+
+            $cCountStmt = $conn->prepare('SELECT COUNT(*) AS cnt FROM COURSES WHERE Department_ID = ? FOR UPDATE');
+            $cCountStmt->bind_param('i', $departmentId);
+            $cCountStmt->execute();
+            $deptCourseCount = (int)($cCountStmt->get_result()->fetch_assoc()['cnt'] ?? 0);
+            $cCountStmt->close();
+
+            $existingPrefix = (string)($deptExisting['Course_Prefix'] ?? '');
+            if ($deptCourseCount > 0) {
+                if ($coursePrefix !== '' && $coursePrefix !== $existingPrefix) {
+                    throw new DomainException('Course prefix cannot be changed once courses exist for this department.');
+                }
+                $finalPrefix = $existingPrefix;
+            } else {
+                if (!preg_match('/^[A-Z]{2,5}$/', $coursePrefix)) {
+                    throw new DomainException('Course Prefix must be 2 to 5 uppercase letters (e.g. CS, MATH).');
+                }
+                $prefixChk = $conn->prepare('SELECT Department_Name FROM DEPARTMENT WHERE Course_Prefix = ? AND Department_ID <> ? FOR UPDATE');
+                $prefixChk->bind_param('si', $coursePrefix, $departmentId);
+                $prefixChk->execute();
+                $prefixOwner = $prefixChk->get_result()->fetch_assoc();
+                $prefixChk->close();
+                if ($prefixOwner) {
+                    throw new DomainException("Course Prefix '{$coursePrefix}' is already assigned to {$prefixOwner['Department_Name']}. Each department must have a unique Course Prefix.");
+                }
+                $finalPrefix = $coursePrefix;
             }
 
             if ($officeId !== null) {
@@ -222,9 +262,9 @@ try {
             }
 
             $stmt = $conn->prepare('UPDATE DEPARTMENT
-                SET Department_Name = ?, Department_Email = ?, Department_Phone = ?, Office_ID = ?, Chair_ID = ?
+                SET Department_Name = ?, Course_Prefix = ?, Department_Email = ?, Department_Phone = ?, Office_ID = ?, Chair_ID = ?
                 WHERE Department_ID = ?');
-            $stmt->bind_param('ssssii', $name, $email, $phone, $officeId, $chairId, $departmentId);
+            $stmt->bind_param('sssssii', $name, $finalPrefix, $email, $phone, $officeId, $chairId, $departmentId);
             $stmt->execute();
             $stmt->close();
 
@@ -252,7 +292,7 @@ try {
                 'DEPARTMENT',
                 $departmentId,
                 'Update',
-                "Updated department '{$name}' (Office: " . ($officeId ?? 'None') . ", Chair_ID: " . ($chairId !== null ? $chairId : 'None') . ")"
+                "Updated department '{$name}' (Prefix: {$finalPrefix}, Office: " . ($officeId ?? 'None') . ", Chair_ID: " . ($chairId !== null ? $chairId : 'None') . ")"
             );
 
             $conn->commit();
@@ -265,16 +305,11 @@ try {
     // -------------------------------------------------------------------------
     } elseif ($action === 'add_roster_member') {
         $facultyId = filter_var($_POST['faculty_id'] ?? null, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
-        $percentRaw = trim((string) ($_POST['percent_time'] ?? '100'));
         $dateRaw = trim((string) ($_POST['date_of_assignment'] ?? date('Y-m-d')));
 
         if ($facultyId === false || $facultyId === null) {
             throw new DomainException('Please select a valid faculty member to assign.');
         }
-        if (!is_numeric($percentRaw) || (float)$percentRaw <= 0 || (float)$percentRaw > 100) {
-            throw new DomainException('Percent time must be a number between 1 and 100.');
-        }
-        $percentTime = round((float)$percentRaw, 2);
         if (!preg_match('/^\d{4}-\d{2}-\d{2}$/', $dateRaw)) {
             $dateRaw = date('Y-m-d');
         }
@@ -328,35 +363,27 @@ try {
             );
         }
 
-        // Enforce total Percent_Time <= 100% across all departments
-        $pctStmt = $conn->prepare('SELECT COALESCE(SUM(Percent_Time), 0) AS total_pct FROM DEPARTMENT_ROSTER WHERE Faculty_ID = ? FOR UPDATE');
-        $pctStmt->bind_param('i', $facultyId);
-        $pctStmt->execute();
-        $currentTotalPct = (float)($pctStmt->get_result()->fetch_assoc()['total_pct'] ?? 0);
-        $pctStmt->close();
-
-        if (round($currentTotalPct + $percentTime, 2) > 100.0) {
-            $remainingPct = max(0.0, round(100.0 - $currentTotalPct, 2));
-            throw new DomainException(
-                "Cannot assign {$facRow['User_FName']} {$facRow['User_LName']} at {$percentTime}%: already allocated {$currentTotalPct}% across departments ({$remainingPct}% remaining)."
-            );
-        }
+        $newCount = $currentDeptCount + 1;
+        $initialPct = round(100.0 / $newCount, 2);
 
         $insStmt = $conn->prepare('
             INSERT INTO DEPARTMENT_ROSTER (Department_ID, Faculty_ID, Date_of_Assignment, Percent_Time)
             VALUES (?, ?, ?, ?)
         ');
-        $insStmt->bind_param('iisd', $departmentId, $facultyId, $dateRaw, $percentTime);
+        $insStmt->bind_param('iisd', $departmentId, $facultyId, $dateRaw, $initialPct);
         $insStmt->execute();
         $insStmt->close();
 
+        rebalanceFacultyDepartmentPercentages($conn, (int)$facultyId);
+
+        $pctDisplay = formatPercentTime($initialPct);
         logAdminActivity(
             $conn,
             (int)$userID,
             'DEPARTMENT',
             $departmentId,
             'Add Roster Member',
-            "Assigned Faculty #{$facultyId} ({$facRow['User_FName']} {$facRow['User_LName']}) at {$percentTime}% to {$deptRow['Department_Name']}"
+            "Assigned Faculty #{$facultyId} ({$facRow['User_FName']} {$facRow['User_LName']}) to {$deptRow['Department_Name']} (auto-balanced to {$pctDisplay} across {$newCount} dept(s))"
         );
 
         $conn->commit();
@@ -407,6 +434,8 @@ try {
         if ($affected === 0) {
             throw new DomainException('That faculty member is not currently on this department\'s roster.');
         }
+
+        rebalanceFacultyDepartmentPercentages($conn, (int)$facultyId);
 
         logAdminActivity(
             $conn,
