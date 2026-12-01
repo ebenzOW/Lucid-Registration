@@ -50,7 +50,7 @@ dashboardChartConfigs.forEach((config) => {
     const isHorizontal = config.type === 'horizontalBar';
     const isCircle = ['pie', 'doughnut'].includes(config.type);
     const isLine = config.type === 'line';
-    const isGradeChart = config.key === 'department_grades';
+    const isGpaChart = config.valueKey === 'average';
 
     // Chart.js uses "bar" with a horizontal index axis.
     const chartType = isHorizontal ? 'bar' : config.type;
@@ -103,18 +103,14 @@ dashboardChartConfigs.forEach((config) => {
                             ? context.parsed
                             : (isHorizontal ? context.parsed.x : context.parsed.y);
 
-                        // Special tooltip for the department GPA chart.
-                        if (isGradeChart && typeof value === 'number') {
+                        // GPA chart tooltips include the relevant number of records.
+                        if (isGpaChart && typeof value === 'number') {
+                            const detail = config.detailKey
+                                ? ' (' + Number(rows[context.dataIndex]?.[config.detailKey] ?? 0).toLocaleString()
+                                  + ' ' + config.detailLabel + ')'
+                                : '';
 
-                            const gradedAttempts =
-                                rows[context.dataIndex]?.graded_attempts ?? 0;
-
-                            return context.label
-                                + ': '
-                                + value.toFixed(2)
-                                + ' / 4.00 ('
-                                + Number(gradedAttempts).toLocaleString()
-                                + ' graded attempts)';
+                            return context.label + ': ' + value.toFixed(2) + ' / 4.00' + detail;
                         }
 
                         // Standard tooltip for the other charts.
@@ -153,18 +149,21 @@ dashboardChartConfigs.forEach((config) => {
 
     // Put the numerical axis on the bottom for horizontal bar charts.
     if (isHorizontal) {
-        options.scales.x.ticks = isGradeChart
-            ? { stepSize: 1 }
-            : { precision: 0 };
+        options.scales.x.ticks = { precision: 0 };
 
         options.scales.y.beginAtZero = false;
     }
 
-    // Department grade averages use a fixed 0.00–4.00 scale.
-    if (isGradeChart) {
-        options.scales.x.max = 4;
+    // Both GPA charts use a fixed 0–4 scale on their numerical axis.
+    // Horizontal bars have values on x; vertical bars have values on y.
+    if (isGpaChart) {
+        const valueAxis = isHorizontal ? options.scales.x : options.scales.y;
 
-        options.scales.x.title = {
+        valueAxis.min = 0;
+        valueAxis.max = 4;
+        valueAxis.ticks = { stepSize: 1 };
+
+        valueAxis.title = {
             display: true,
             text: 'Average GPA (0–4.00)'
         };

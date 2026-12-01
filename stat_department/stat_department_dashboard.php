@@ -27,7 +27,9 @@ $charts = [
     ['key' => 'age_groups', 'title' => 'Student Age Groups', 'description' => 'Age calculated from date of birth as of today.', 'type' => 'bar'],
     ['key' => 'class_standing', 'title' => 'Class Standing', 'description' => 'Students grouped by academic year and graduate status.', 'type' => 'bar'],
     ['key' => 'departments', 'title' => 'Students by Department', 'description' => 'Top 12 departments by assigned student headcount.', 'type' => 'horizontalBar'],
-    ['key' => 'department_grades', 'title' => 'Average Course Grade by Department', 'description' => 'Credit-weighted average final course grade (0–4.00 GPA scale), grouped by the department offering each course. Excludes ungraded courses.', 'type' => 'horizontalBar', 'value_key' => 'average', 'value_label' => 'Average GPA'],
+    ['key' => 'department_grades', 'title' => 'Average Course Grade by Department', 'description' => 'Credit-weighted average final course grade (0–4.00 GPA scale), grouped by the department offering each course. Excludes ungraded courses.', 'type' => 'horizontalBar', 'value_key' => 'average', 'value_label' => 'Average GPA', 'detail_key' => 'graded_attempts', 'detail_label' => 'graded course attempts'],
+    ['key' => 'gpa_by_year', 'title' => 'Average GPA by Undergraduate Year', 'description' => 'Mean cumulative GPA of graded undergraduate students by current class year (freshman through senior). Note: Freshmen may not appear during the fall semester because they have not yet received final course grades needed to calculate their GPA.', 'type' => 'bar', 'value_key' => 'average', 'value_label' => 'Average GPA', 'detail_key' => 'graded_students', 'detail_label' => 'students with graded coursework'],
+    ['key' => 'graduate_programs', 'title' => 'Average GPA: Master’s vs. Ph.D.', 'description' => 'Mean cumulative GPA of graded graduate students by MS or PHD program (0–4.00 scale).', 'type' => 'bar', 'value_key' => 'average', 'value_label' => 'Average GPA', 'detail_key' => 'graded_students', 'detail_label' => 'students with graded coursework'],
     ['key' => 'attendance_types', 'title' => 'Student Enrollment Status', 'description' => 'Full-time versus part-time students.', 'type' => 'doughnut'],
     ['key' => 'faculty_ranks', 'title' => 'Faculty by Rank', 'description' => 'Faculty headcount grouped by rank.', 'type' => 'bar'],
     ['key' => 'popular_majors', 'title' => 'Most Declared Majors', 'description' => 'Top 10 majors by declarations (double majors count in each major).', 'type' => 'horizontalBar'],
@@ -145,7 +147,7 @@ $chartJson = json_encode(
         <!-- Demographic Charts -->
         <h2 class="h4 fw-bold mb-1">Demographics &amp; Academic Statistics</h2>
         <p class="text-secondary small mb-3">
-            Charts contain aggregate information only. Select "View underlying counts" to see exact values.
+            Charts contain aggregate information only. Select a chart’s "View underlying counts" or "View underlying averages" option to see exact values.
         </p>
 
         <div class="row g-3">
@@ -153,7 +155,9 @@ $chartJson = json_encode(
                 <?php
                     $chartRows = $stats[$chart['key']];
                     $valueKey = $chart['value_key'] ?? 'count';
-                    $isGradeChart = ($chart['key'] === 'department_grades');
+                    $isGpaChart = ($valueKey === 'average');
+                    $detailKey = $chart['detail_key'] ?? null;
+                    $detailLabel = $chart['detail_label'] ?? null;
                 ?>
 
                 <div class="col-12 col-xl-6">
@@ -175,7 +179,7 @@ $chartJson = json_encode(
                         </div>
 
                         <div class="card-body p-4">
-                            <?php if (empty($chartRows) || (!$isGradeChart && array_sum(array_column($chartRows, 'count')) === 0)): ?>
+                            <?php if (empty($chartRows) || (!$isGpaChart && array_sum(array_column($chartRows, 'count')) === 0)): ?>
 
                                 <div class="text-center text-secondary py-5">
                                     No data available for this chart yet.
@@ -185,7 +189,7 @@ $chartJson = json_encode(
 
                                 <div
                                     class="chart-container<?= $chart['type'] === 'horizontalBar' ? ' tall' : '' ?>"
-                                    <?php if ($isGradeChart): ?>
+                                    <?php if ($chart['key'] === 'department_grades'): ?>
                                         style="height: <?= min(900, max(350, count($chartRows) * 32 + 60)) ?>px"
                                     <?php endif; ?>
                                 >
@@ -205,7 +209,7 @@ $chartJson = json_encode(
 
                                 <details class="mt-3">
                                     <summary class="text-primary small fw-semibold" style="cursor:pointer">
-                                        View underlying <?= $isGradeChart ? 'averages' : 'counts' ?>
+                                        View underlying <?= $isGpaChart ? 'averages' : 'counts' ?>
                                     </summary>
 
                                     <div class="report-table mt-2">
@@ -214,10 +218,10 @@ $chartJson = json_encode(
                                                 <tr>
                                                     <th scope="col">Category</th>
                                                     <th scope="col" class="text-end">
-                                                        <?= $isGradeChart ? 'Average GPA (0–4)' : 'Count' ?>
+                                                        <?= $isGpaChart ? 'Average GPA (0–4)' : 'Count' ?>
                                                     </th>
-                                                    <?php if ($isGradeChart): ?>
-                                                        <th scope="col" class="text-end">Graded course attempts</th>
+                                                    <?php if ($detailKey !== null): ?>
+                                                        <th scope="col" class="text-end"><?= htmlspecialchars(ucfirst($detailLabel), ENT_QUOTES, 'UTF-8') ?></th>
                                                     <?php endif; ?>
                                                 </tr>
                                             </thead>
@@ -229,14 +233,14 @@ $chartJson = json_encode(
                                                             <?= htmlspecialchars($row['label'], ENT_QUOTES, 'UTF-8') ?>
                                                         </td>
                                                         <td class="text-end">
-                                                            <?= $isGradeChart
+                                                            <?= $isGpaChart
                                                                 ? number_format((float)$row[$valueKey], 2)
                                                                 : number_format((int)$row[$valueKey]) ?>
                                                         </td>
 
-                                                        <?php if ($isGradeChart): ?>
+                                                        <?php if ($detailKey !== null): ?>
                                                             <td class="text-end">
-                                                                <?= number_format((int)$row['graded_attempts']) ?>
+                                                                <?= number_format((int)$row[$detailKey]) ?>
                                                             </td>
                                                         <?php endif; ?>
                                                     </tr>
@@ -255,7 +259,7 @@ $chartJson = json_encode(
         </div>
 
         <p class="text-secondary small mt-4 mb-0">
-            Department and major charts show the largest categories; other charts show all recorded categories.
+            Student department and declared major charts show the largest categories; GPA charts include only groups with recorded letter grades.
             Gender and age reports include students with missing values as "Not specified" or "Not recorded".
             No student-level records or editing tools are available on this dashboard.
         </p>
@@ -277,6 +281,8 @@ $chartJson = json_encode(
                 'type' => $c['type'],
                 'valueKey' => $c['value_key'] ?? 'count',
                 'valueLabel' => $c['value_label'] ?? 'Headcount',
+                'detailKey' => $c['detail_key'] ?? null,
+                'detailLabel' => $c['detail_label'] ?? null,
             ],
             $charts
         ), JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT) ?>
