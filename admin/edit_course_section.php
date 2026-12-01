@@ -71,7 +71,10 @@ $semId        = (int)$sec['Semester_ID'];
 $isPast       = isPastSemester($sec) || (($sec['Status'] ?? '') === 'Past');
 $isCurrent    = (!$isPast && classifySemester($sec, $currentSemId) === 'Current');
 $isFuture     = (!$isPast && !$isCurrent);
-$enrolledCount = (int)$sec['Enrolled_Count'];
+$enrolledCount      = (int)$sec['Enrolled_Count'];
+$currentCapacity    = $enrolledCount + (int)$sec['Available_seats'];
+$minAllowedCapacity = max(5, $enrolledCount);
+$defaultSeatCap     = max($minAllowedCapacity, min(10, $currentCapacity));
 
 // Fetch Eligible Faculty & Rooms for current assignment
 $eligibleFaculty = getEligibleProfessorsForSection(
@@ -92,9 +95,22 @@ $eligibleRooms = getEligibleRoomsForSection(
     (string)$sec['Room_ID']
 );
 
-// Fetch All Time Slots for Future editing
-$filterOpts = getMasterScheduleFilterOptions($conn);
-$timeSlots = $filterOpts['time_slots'];
+// Fetch All University Time Slots & True-Overlap Conflict Map for Future editing
+$timeSlots = getAllTimeSlots($conn);
+$timeSlotConflicts = getTimeSlotConflictMap($conn);
+
+$otherSemSections = [];
+if ($isFuture) {
+    $otherStmt = $conn->prepare("
+        SELECT CRN, Faculty_ID, Room_ID, Time_Slot_ID
+        FROM COURSE_SECTIONS
+        WHERE Semester_ID = ? AND CRN <> ? AND COALESCE(Status, 'Active') <> 'Cancelled'
+    ");
+    $otherStmt->bind_param("ii", $semId, $crn);
+    $otherStmt->execute();
+    $otherSemSections = $otherStmt->get_result()->fetch_all(MYSQLI_ASSOC);
+    $otherStmt->close();
+}
 ?>
 <!DOCTYPE html>
 <html lang="en">
@@ -168,7 +184,8 @@ $timeSlots = $filterOpts['time_slots'];
                 <h5 class="mb-0 fw-bold">Section Configuration &amp; Assignments</h5>
             </div>
             <div class="card-body p-4">
-                <form method="POST" action="edit_course_section_process.php">
+                <form method="POST" action="edit_course_section_process.php" id="editSectionForm">
+                    <input type="hidden" name="csrf_token" value="<?= htmlspecialchars(getCsrfToken('admin_edit_section_csrf'), ENT_QUOTES, 'UTF-8') ?>">
                     <input type="hidden" name="crn" value="<?= $crn ?>">
                     <input type="hidden" name="semester_id" value="<?= $semId ?>">
 
@@ -230,12 +247,14 @@ $timeSlots = $filterOpts['time_slots'];
                                         $selected = (strcasecmp($rId, (string)$sec['Room_ID']) === 0) ? 'selected' : '';
                                         $label = $rm['Building_Name'] . ' Room ' . $rm['Room_NO'] . ' (' . $rm['Room_Type'] . ' - Cap: ' . $rm['Room_Capacity'] . ')';
                                     ?>
-                                        <option value="<?= htmlspecialchars($rId, ENT_QUOTES, 'UTF-8') ?>" <?= $selected ?>>
+                                        <option value="<?= htmlspecialchars($rId, ENT_QUOTES, 'UTF-8') ?>"
+                                                data-capacity="<?= (int)$rm['Room_Capacity'] ?>"
+                                                <?= $selected ?>>
                                             <?= htmlspecialchars($label, ENT_QUOTES, 'UTF-8') ?>
                                         </option>
                                     <?php endforeach; ?>
                                 </select>
-                                <div class="form-text small">Only conflict-free rooms with capacity &gt;= <?= $enrolledCount ?> are listed.</div>
+                                <div id="editRoomCapNote" class="form-text small">Only conflict-free rooms with capacity &gt;= <?= $enrolledCount ?> are listed.</div>
                             <?php endif; ?>
                         </div>
 
@@ -252,28 +271,34 @@ $timeSlots = $filterOpts['time_slots'];
                                     <?php foreach ($timeSlots as $ts): 
                                         $tsId = (int)$ts['Time_Slot_ID'];
                                         $selected = ($tsId === (int)$sec['Time_Slot_ID']) ? 'selected' : '';
-                                        $tsLabel = formatSchedule($ts['Time_Slot_Day'], $ts['Start_Time'], $ts['End_Time']);
+                                        $tsLabel = formatTimeSlotOptionLabel($ts);
                                     ?>
                                         <option value="<?= $tsId ?>" <?= $selected ?>>
                                             <?= htmlspecialchars($tsLabel, ENT_QUOTES, 'UTF-8') ?>
                                         </option>
                                     <?php endforeach; ?>
                                 </select>
+                                <div id="editSlotConflictNote" class="form-text small">All university time slots are selectable; overlapping slots with current instructor/room are checked live.</div>
                             <?php endif; ?>
                         </div>
 
-                        <!-- 4. Available Seats -->
+                        <!-- 4. Seat Capacity -->
                         <div class="col-md-3">
-                            <label for="available_seats" class="form-label fw-bold small text-muted">
-                                Available Seats <span class="text-danger">*</span>
-                            </label>
                             <?php if (!$isFuture || $secLevel < 2): ?>
+                                <label class="form-label fw-bold small text-muted">
+                                    Available Seats <span class="text-danger">*</span>
+                                </label>
                                 <input type="number" class="form-control" value="<?= (int)$sec['Available_seats'] ?>" disabled>
                                 <div class="form-text small text-muted">Locked for active term.</div>
                             <?php else: ?>
-                                <input type="number" name="available_seats" id="available_seats" class="form-control"
-                                       value="<?= (int)$sec['Available_seats'] ?>" min="5" max="10" required>
-                                <div class="form-text small">Policy: between 5 and 10 seats.</div>
+                                <label for="seat_capacity" class="form-label fw-bold small text-muted">
+                                    Total Seat Capacity <span class="text-danger">*</span>
+                                </label>
+                                <input type="number" name="seat_capacity" id="seat_capacity" class="form-control"
+                                       value="<?= (int)$defaultSeatCap ?>" min="<?= (int)$minAllowedCapacity ?>" max="10" required>
+                                <div class="form-text small" id="seatCapacityHelp">
+                                    Currently Enrolled: <?= (int)$enrolledCount ?> | Resulting Open Seats: <strong id="resultingOpenSeats"><?= max(0, (int)$defaultSeatCap - (int)$enrolledCount) ?></strong>
+                                </div>
                             <?php endif; ?>
                         </div>
 
@@ -311,5 +336,82 @@ $timeSlots = $filterOpts['time_slots'];
     </div>
 
     <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js"></script>
+    <?php if ($isFuture && $secLevel >= 2): ?>
+    <script>
+    const timeSlotConflicts = <?= json_encode($timeSlotConflicts, JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT) ?>;
+    const otherSemSections  = <?= json_encode($otherSemSections, JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT) ?>;
+
+    document.addEventListener('DOMContentLoaded', function () {
+        const facSelect   = document.getElementById('faculty_id');
+        const roomSelect  = document.getElementById('room_id');
+        const slotSelect  = document.getElementById('time_slot_id');
+        const capInput    = document.getElementById('seat_capacity');
+        const openSeatsEl = document.getElementById('resultingOpenSeats');
+        const noteEl      = document.getElementById('editSlotConflictNote');
+        const roomCapNote = document.getElementById('editRoomCapNote');
+        const enrolledCnt = <?= (int)$enrolledCount ?>;
+
+        function checkOverlapWarning() {
+            if (!facSelect || !roomSelect || !slotSelect || !noteEl) return;
+            const fid = parseInt(facSelect.value, 10);
+            const rid = roomSelect.value;
+            const sid = parseInt(slotSelect.value, 10);
+            const confList = timeSlotConflicts[sid] || [sid];
+
+            const facClash = otherSemSections.some(s => parseInt(s.Faculty_ID, 10) === fid && confList.includes(parseInt(s.Time_Slot_ID, 10)));
+            const roomClash = otherSemSections.some(s => String(s.Room_ID).toLowerCase() === String(rid).toLowerCase() && confList.includes(parseInt(s.Time_Slot_ID, 10)));
+
+            if (facClash || roomClash) {
+                const who = [facClash ? 'instructor' : null, roomClash ? 'room' : null].filter(Boolean).join(' and ');
+                noteEl.className = 'form-text small text-danger fw-semibold';
+                noteEl.textContent = 'Warning: Selected time slot overlaps an existing booking for this ' + who + '. Choose another slot, instructor, or room.';
+            } else {
+                noteEl.className = 'form-text small text-success';
+                noteEl.textContent = 'No time-slot overlap detected for selected instructor and room.';
+            }
+        }
+
+        function checkSeatAndRoomCapacity() {
+            if (!capInput) return;
+            const capVal = parseInt(capInput.value, 10);
+            if (openSeatsEl) {
+                openSeatsEl.textContent = Number.isNaN(capVal) ? '0' : String(Math.max(0, capVal - enrolledCnt));
+            }
+            if (roomSelect) {
+                const selOpt = roomSelect.selectedOptions[0];
+                const roomCap = selOpt ? parseInt(selOpt.getAttribute('data-capacity') || '0', 10) : 0;
+                const reqCap = Number.isNaN(capVal) ? enrolledCnt : Math.max(capVal, enrolledCnt);
+                if (selOpt && roomCap < reqCap) {
+                    const msg = 'Selected room capacity (' + roomCap + ') is smaller than configured seat capacity (' + reqCap + ').';
+                    roomSelect.setCustomValidity(msg);
+                    if (roomCapNote) {
+                        roomCapNote.className = 'form-text small text-danger fw-semibold';
+                        roomCapNote.textContent = msg;
+                    }
+                } else {
+                    roomSelect.setCustomValidity('');
+                    if (roomCapNote) {
+                        roomCapNote.className = 'form-text small';
+                        roomCapNote.textContent = 'Only conflict-free rooms with capacity >= ' + enrolledCnt + ' are listed.';
+                    }
+                }
+            }
+        }
+
+        [facSelect, roomSelect, slotSelect].forEach(el => {
+            if (el) el.addEventListener('change', checkOverlapWarning);
+        });
+        if (capInput) {
+            capInput.addEventListener('input', checkSeatAndRoomCapacity);
+            capInput.addEventListener('change', checkSeatAndRoomCapacity);
+        }
+        if (roomSelect) {
+            roomSelect.addEventListener('change', checkSeatAndRoomCapacity);
+        }
+        checkOverlapWarning();
+        checkSeatAndRoomCapacity();
+    });
+    </script>
+    <?php endif; ?>
 </body>
 </html>

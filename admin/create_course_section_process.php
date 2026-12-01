@@ -10,6 +10,7 @@
 require_once 'admin_guard.php';
 require_once '../db_connect.php';
 require_once __DIR__ . '/../includes/auth_helpers.php';
+require_once __DIR__ . '/../includes/schedule_helpers.php';
 require_once __DIR__ . '/../includes/audit_helpers.php';
 
 $admin_id = (int)$userID;
@@ -31,6 +32,7 @@ $inTransaction = false;
 try {
     // Why: SRS rules forbid read-only administrators (Security Level 1) from creating course sections.
     requireAdminWriteAccess();
+    requireValidCsrfToken('admin_create_section_csrf');
 
     // 0. Preliminary Presence Check
     if (!$semester_id || empty($course_id) || !$faculty_id || !$time_slot_id || empty($room_id) || !$available_seats) {
@@ -99,7 +101,7 @@ try {
     // Why: Row-lock the faculty record to prevent concurrent section creations from exceeding maximum teaching loads.
     $facStmt = $conn->prepare("
         SELECT f.Faculty_Type, u.User_FName, u.User_LName,
-               (SELECT COUNT(*) FROM COURSE_SECTIONS cs WHERE cs.Faculty_ID = f.Faculty_ID AND cs.Semester_ID = ?) AS current_load
+               (SELECT COUNT(*) FROM COURSE_SECTIONS cs WHERE cs.Faculty_ID = f.Faculty_ID AND cs.Semester_ID = ? AND COALESCE(cs.Status, 'Active') <> 'Cancelled') AS current_load
         FROM FACULTY f
         JOIN `USER` u ON f.Faculty_ID = u.User_ID
         WHERE f.Faculty_ID = ?
@@ -120,30 +122,26 @@ try {
         throw new Exception("Faculty member has reached their maximum teaching load for this semester.");
     }
 
-    // 5. Constraint 5: Faculty Time-Slot Conflict Check
-    // Verify faculty is not already assigned to another section in the same semester and time slot
-    // Why: Check overlap via TIME_SLOT_DAY so single-day and multi-day slots sharing a weekday and period are caught, row-locking existing rows.
-    $facConflictStmt = $conn->prepare("
-        SELECT cs.CRN, cs.Course_ID
-        FROM COURSE_SECTIONS cs
-        JOIN TIME_SLOT ts_exist ON cs.Time_Slot_ID = ts_exist.Time_Slot_ID
-        JOIN TIME_SLOT_DAY tsd_exist ON ts_exist.Time_Slot_ID = tsd_exist.Time_Slot_ID
-        JOIN TIME_SLOT ts_new ON ts_new.Time_Slot_ID = ?
-        JOIN TIME_SLOT_DAY tsd_new ON ts_new.Time_Slot_ID = tsd_new.Time_Slot_ID
-        WHERE cs.Semester_ID = ?
-          AND cs.Faculty_ID = ?
-          AND ts_exist.Period_ID = ts_new.Period_ID
-          AND tsd_exist.Day_ID = tsd_new.Day_ID
+    // 5. Constraint 5: Verify Time Slot Existence & Check Faculty Time-Slot Overlap
+    $tsExistStmt = $conn->prepare("
+        SELECT 1
+        FROM TIME_SLOT ts
+        JOIN TIME_SLOT_DAY tsd ON ts.Time_Slot_ID = tsd.Time_Slot_ID
+        WHERE ts.Time_Slot_ID = ?
         LIMIT 1
-        FOR UPDATE
     ");
-    $facConflictStmt->bind_param("iii", $time_slot_id, $semester_id, $faculty_id);
-    $facConflictStmt->execute();
-    $facConflict = $facConflictStmt->get_result()->fetch_assoc();
-    $facConflictStmt->close();
+    $tsExistStmt->bind_param("i", $time_slot_id);
+    $tsExistStmt->execute();
+    $tsValid = (bool)$tsExistStmt->get_result()->fetch_row();
+    $tsExistStmt->close();
 
-    if ($facConflict) {
-        throw new Exception("Time conflict: Faculty member is already teaching another section in this time slot.");
+    if (!$tsValid) {
+        throw new Exception("Selected time slot does not exist or has no assigned days.");
+    }
+
+    // Why: Centralized true-overlap check catches shared weekdays with any overlapping Start_Time/End_Time range.
+    if (hasFacultyTimeConflict($conn, (int)$faculty_id, (int)$semester_id, (int)$time_slot_id, null, true)) {
+        throw new Exception("Time conflict: Faculty member is already teaching another section in an overlapping time slot.");
     }
 
     // 6. Constraint 6: Validate Room Existence, Type, Physical Capacity & Room Time-Slot Conflict
@@ -168,29 +166,9 @@ try {
         throw new Exception("Available seats cannot exceed the room's physical capacity.");
     }
 
-    // Verify room is not already booked during the same semester and time slot
-    // Why: Row-lock room bookings to prevent double-booking the same room during concurrent requests.
-    $roomConflictStmt = $conn->prepare("
-        SELECT cs.CRN, cs.Course_ID
-        FROM COURSE_SECTIONS cs
-        JOIN TIME_SLOT ts_exist ON cs.Time_Slot_ID = ts_exist.Time_Slot_ID
-        JOIN TIME_SLOT_DAY tsd_exist ON ts_exist.Time_Slot_ID = tsd_exist.Time_Slot_ID
-        JOIN TIME_SLOT ts_new ON ts_new.Time_Slot_ID = ?
-        JOIN TIME_SLOT_DAY tsd_new ON ts_new.Time_Slot_ID = tsd_new.Time_Slot_ID
-        WHERE cs.Semester_ID = ?
-          AND cs.Room_ID = ?
-          AND ts_exist.Period_ID = ts_new.Period_ID
-          AND tsd_exist.Day_ID = tsd_new.Day_ID
-        LIMIT 1
-        FOR UPDATE
-    ");
-    $roomConflictStmt->bind_param("iis", $time_slot_id, $semester_id, $room_id);
-    $roomConflictStmt->execute();
-    $roomConflict = $roomConflictStmt->get_result()->fetch_assoc();
-    $roomConflictStmt->close();
-
-    if ($roomConflict) {
-        throw new Exception("Room conflict: The selected room is already booked during this time slot.");
+    // Verify room is not already booked during an overlapping time slot in the same semester
+    if (hasRoomTimeConflict($conn, $room_id, (int)$semester_id, (int)$time_slot_id, null, true)) {
+        throw new Exception("Room conflict: The selected room is already booked during an overlapping time slot.");
     }
 
     // 7. Auto-Calculate Next CRN & Section Number
