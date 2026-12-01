@@ -9,6 +9,7 @@
 
 require_once __DIR__ . '/schedule_helpers.php';
 require_once __DIR__ . '/audit_helpers.php';
+require_once __DIR__ . '/student_helpers.php';
 
 /**
  * Record an unread enrollment or section cancellation notice for a student's dashboard.
@@ -21,7 +22,7 @@ function createStudentEnrollmentNotice(
     ?int $adminId = null,
     ?string $reason = null
 ): void {
-    if (!in_array($actionType, ['Added', 'Dropped', 'Section Cancelled'], true)) {
+    if (!in_array($actionType, ['Added', 'Dropped', 'Section Cancelled', 'Grade Changed'], true)) {
         throw new InvalidArgumentException("Invalid notice Action_Type: {$actionType}");
     }
 
@@ -51,7 +52,7 @@ function createStudentEnrollmentNotice(
  */
 function getUnreadStudentEnrollmentNotices(mysqli $conn, int $studentId): array {
     $stmt = $conn->prepare("
-        SELECT n.Notice_ID, n.CRN, c.Course_ID, c.Course_Name, cs.Section_Number,
+        SELECT n.Notice_ID, n.Admin_ID, n.CRN, c.Course_ID, c.Course_Name, cs.Section_Number,
                s.Semester_Name, s.Semester_Year, n.Action_Type, n.Reason, n.Created_At
         FROM STUDENT_ENROLLMENT_NOTICES n
         JOIN COURSE_SECTIONS cs ON n.CRN = cs.CRN
@@ -246,23 +247,33 @@ function enrollStudentInSection(
             throw new Exception("{$who} in a section of {$courseId} for this semester (CRN: {$alreadyInCourse['CRN']}).");
         }
 
+        $req = getRequiredPassingGradeForStudentCourse($conn, $studentId, $courseId);
+
         $historyStmt = $conn->prepare("
             SELECT Grade FROM (
                 SELECT Grade FROM STUDENT_HISTORY WHERE Student_ID = ? AND Course_ID = ?
                 UNION ALL
                 SELECT Grade FROM ENROLLMENT e JOIN COURSE_SECTIONS cs ON e.CRN = cs.CRN
                 WHERE e.Student_ID = ? AND cs.Course_ID = ? AND e.Grade IS NOT NULL
-            ) t WHERE Grade IN ('A', 'A-', 'B+', 'B', 'B-', 'C+', 'C', 'D+', 'D', 'P')
-            LIMIT 1
+            ) t
         ");
         $historyStmt->bind_param("isis", $studentId, $courseId, $studentId, $courseId);
         $historyStmt->execute();
-        $passedPrior = $historyStmt->get_result()->fetch_assoc();
+        $histRes = $historyStmt->get_result();
+        $metRequirementPrior = false;
+        while ($hRow = $histRes->fetch_assoc()) {
+            $g = (string)($hRow['Grade'] ?? '');
+            $pt = getGradePoint($g);
+            if (strtoupper(trim($g)) === 'P' || ($pt !== null && $pt >= $req['points'])) {
+                $metRequirementPrior = true;
+                break;
+            }
+        }
         $historyStmt->close();
 
-        if ($passedPrior) {
-            $who = $isAdmin ? "Student has already completed and passed" : "You have already completed and passed";
-            throw new Exception("{$who} this course.");
+        if ($metRequirementPrior) {
+            $who = $isAdmin ? "Student has" : "You have";
+            throw new Exception("{$who} already completed and met the minimum required grade ({$req['grade']}) for this course.");
         }
 
         // 7. Department / Major / Minor curriculum eligibility (zero override)
@@ -320,19 +331,13 @@ function enrollStudentInSection(
         $prereqStmt->close();
 
         if (!empty($prerequisites)) {
-            $isGrad = (strcasecmp($studentType, 'Graduate') === 0);
-            $passingGradesSql = $isGrad
-                ? "'A','A-','B+','B','B-'"
-                : "'A','A-','B+','B','B-','C+','C'";
-
             $hCheckStmt = $conn->prepare("
-                SELECT 1 FROM (
+                SELECT Grade FROM (
                     SELECT Grade FROM STUDENT_HISTORY WHERE Student_ID = ? AND Course_ID = ?
                     UNION ALL
                     SELECT Grade FROM ENROLLMENT e JOIN COURSE_SECTIONS cs ON e.CRN = cs.CRN
                     WHERE e.Student_ID = ? AND cs.Course_ID = ? AND e.Grade IS NOT NULL
-                ) t WHERE Grade IN ($passingGradesSql)
-                LIMIT 1
+                ) t
             ");
             $ipCheckStmt = $conn->prepare("
                 SELECT 1
@@ -340,20 +345,28 @@ function enrollStudentInSection(
                 JOIN COURSE_SECTIONS cs ON e.CRN = cs.CRN
                 WHERE e.Student_ID = ? AND cs.Course_ID = ? AND e.Grade IS NULL
                   AND COALESCE(cs.Status, 'Active') <> 'Cancelled'
+                  AND cs.Semester_ID < ?
                 LIMIT 1
             ");
 
             foreach ($prerequisites as $prereqId) {
+                $preReq = getRequiredPassingGradeForStudentCourse($conn, $studentId, $prereqId);
                 $satisfied = false;
 
                 $hCheckStmt->bind_param("isis", $studentId, $prereqId, $studentId, $prereqId);
                 $hCheckStmt->execute();
-                if ($hCheckStmt->get_result()->num_rows > 0) {
-                    $satisfied = true;
+                $hCheckRes = $hCheckStmt->get_result();
+                while ($pGradeRow = $hCheckRes->fetch_assoc()) {
+                    $g = (string)($pGradeRow['Grade'] ?? '');
+                    $pt = getGradePoint($g);
+                    if (strtoupper(trim($g)) === 'P' || ($pt !== null && $pt >= $preReq['points'])) {
+                        $satisfied = true;
+                        break;
+                    }
                 }
 
                 if (!$satisfied) {
-                    $ipCheckStmt->bind_param("is", $studentId, $prereqId);
+                    $ipCheckStmt->bind_param("isi", $studentId, $prereqId, $semesterId);
                     $ipCheckStmt->execute();
                     if ($ipCheckStmt->get_result()->num_rows > 0) {
                         $satisfied = true;
@@ -363,7 +376,7 @@ function enrollStudentInSection(
                 if (!$satisfied) {
                     $hCheckStmt->close();
                     $ipCheckStmt->close();
-                    throw new Exception("Prerequisite not met: " . $prereqId . " is required.");
+                    throw new Exception("Prerequisite not met: {$prereqId} requires a minimum grade of {$preReq['grade']}.");
                 }
             }
             $hCheckStmt->close();
@@ -481,7 +494,8 @@ function dropStudentFromSection(
             SELECT cs.Course_ID, c.Course_Name, cs.Semester_ID, cs.Available_seats,
                    COALESCE(cs.Status, 'Active') AS Status,
                    s.Semester_Name, s.Semester_Year,
-                   (ir.Last_Day_Of_Dropping_Course IS NOT NULL AND CURRENT_DATE() <= ir.Last_Day_Of_Dropping_Course) AS can_drop
+                   (ir.Last_Day_Of_Dropping_Course IS NOT NULL AND CURRENT_DATE() <= ir.Last_Day_Of_Dropping_Course) AS can_drop,
+                   (s.Start_Date <= CURRENT_DATE() AND s.End_Date >= CURRENT_DATE()) AS is_active_semester
             FROM ENROLLMENT e
             JOIN COURSE_SECTIONS cs ON e.CRN = cs.CRN
             JOIN COURSES c ON cs.Course_ID = c.Course_ID
@@ -511,6 +525,28 @@ function dropStudentFromSection(
         // 2. Enforce semester drop deadline (zero override)
         if (empty($row['can_drop'])) {
             throw new Exception("The deadline to drop courses for {$semLabel} has passed.");
+        }
+
+        // 2b. Prevent dropping the last remaining active course in an active semester
+        if (!empty($row['is_active_semester'])) {
+            $cntStmt = $conn->prepare("
+                SELECT COUNT(*) AS active_cnt
+                FROM ENROLLMENT e
+                JOIN COURSE_SECTIONS cs ON e.CRN = cs.CRN
+                WHERE e.Student_ID = ?
+                  AND cs.Semester_ID = ?
+                  AND COALESCE(cs.Status, 'Active') = 'Active'
+                FOR UPDATE
+            ");
+            $cntStmt->bind_param("ii", $studentId, $semesterId);
+            $cntStmt->execute();
+            $cntRow = $cntStmt->get_result()->fetch_assoc();
+            $cntStmt->close();
+
+            $activeCnt = (int)($cntRow['active_cnt'] ?? 0);
+            if ($activeCnt <= 1) {
+                throw new Exception("Cannot drop the last remaining course in an active semester ({$semLabel}). Dropping to 0 credits requires a formal term withdrawal through the Registrar.");
+            }
         }
 
         // 3. Delete attendance records for this dropped section first, then delete enrollment & restore seat

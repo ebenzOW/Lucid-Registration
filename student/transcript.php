@@ -18,6 +18,7 @@ $student_name    = $profile['full_name'];
 $student_type    = $profile['Student_Type'] ?? 'Undergraduate';
 $department_name = $profile['Department_Name'] ?? 'General Academics';
 $primary_major   = $profile['primary_major']['Major_Name'] ?? 'Undeclared';
+$secondary_major = $profile['secondary_major']['Major_Name'] ?? null;
 $minor_name      = $profile['minor']['Minor_Name'] ?? 'None';
 $rootPrefix      = '../';
 ?>
@@ -62,6 +63,9 @@ $rootPrefix      = '../';
                     </div>
                     <div class="col-md-4">
                         <div><strong>Major:</strong> <?= htmlspecialchars($primary_major, ENT_QUOTES, 'UTF-8') ?></div>
+                        <?php if ($secondary_major): ?>
+                            <div><strong>2nd Major:</strong> <?= htmlspecialchars($secondary_major, ENT_QUOTES, 'UTF-8') ?></div>
+                        <?php endif; ?>
                         <div><strong>Minor:</strong> <?= htmlspecialchars($minor_name, ENT_QUOTES, 'UTF-8') ?></div>
                     </div>
                 </div>

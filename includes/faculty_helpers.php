@@ -58,7 +58,7 @@ function getFacultyProfileDetails(mysqli $conn, int $faculty_id, bool $includeAd
         FROM DEPARTMENT_ROSTER dr
         JOIN DEPARTMENT d ON dr.Department_ID = d.Department_ID
         WHERE dr.Faculty_ID = ?
-        ORDER BY dr.Percent_Time DESC
+        ORDER BY dr.Percent_Time DESC, d.Department_Name ASC
     ");
     $drStmt->bind_param("i", $faculty_id);
     $drStmt->execute();
@@ -523,7 +523,7 @@ function getEligibleProfessorsForSection(
                 'full_name'       => $fName,
                 'Faculty_Type'    => $fac['Faculty_Type'],
                 'Department_Name' => $fac['Department_Name'],
-                'current_load'    => $curLoad,
+                'current_load'    => $curLoad + ($isCurrent ? 1 : 0),
                 'max_load'        => $maxLoad,
                 'is_current'      => $isCurrent,
                 'has_conflict'    => $hasConflict,

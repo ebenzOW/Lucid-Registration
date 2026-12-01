@@ -89,7 +89,13 @@ $cardTitle = match ($target_type) {
                         </tr>
                         <tr>
                             <th class="text-muted">Assigned Advisees:</th>
-                            <td><strong><?= (int)$facultyData['advisee_count'] ?></strong> / 15 Advisees</td>
+                            <td>
+                                <?php if (stripos((string)($facultyData['Faculty_Type'] ?? ''), 'Part') !== false): ?>
+                                    <span class="text-muted">N/A (Part-Time)</span>
+                                <?php else: ?>
+                                    <strong><?= (int)$facultyData['advisee_count'] ?></strong> / 15 Advisees
+                                <?php endif; ?>
+                            </td>
                         </tr>
                     </tbody>
                 </table>

@@ -63,9 +63,10 @@ $filterSection    = (isset($_GET['section']) && trim($_GET['section']) !== '') ?
 $filterTimeSlot   = isset($_GET['time_slot_id']) ? filter_var($_GET['time_slot_id'], FILTER_VALIDATE_INT) : null;
 $filterInstructor = isset($_GET['instructor']) ? trim($_GET['instructor']) : '';
 $filterRoom       = isset($_GET['room']) ? trim($_GET['room']) : '';
-$filterCredits    = isset($_GET['credits']) ? (trim($_GET['credits']) !== '' ? filter_var($_GET['credits'], FILTER_VALIDATE_INT) : '') : '';
-$filterStatus     = isset($_GET['status']) && in_array($_GET['status'], ['Active', 'Past', 'Cancelled', 'All'], true) ? $_GET['status'] : 'All';
-$filterOpenOnly   = !empty($_GET['open_only']);
+$filterCredits         = isset($_GET['credits']) ? (trim($_GET['credits']) !== '' ? filter_var($_GET['credits'], FILTER_VALIDATE_INT) : '') : '';
+$filterStatus          = isset($_GET['status']) && in_array($_GET['status'], ['Active', 'Past', 'Cancelled', 'All'], true) ? $_GET['status'] : 'All';
+$filterMinOpenSeatsRaw = isset($_GET['min_open_seats']) ? trim((string)$_GET['min_open_seats']) : '';
+$filterMinOpenSeats    = ($filterMinOpenSeatsRaw !== '' && filter_var($filterMinOpenSeatsRaw, FILTER_VALIDATE_INT) !== false && (int)$filterMinOpenSeatsRaw >= 0) ? (int)$filterMinOpenSeatsRaw : '';
 
 $searchFilters = [
     'semester_id'       => $selected_sem_id,
@@ -79,14 +80,15 @@ $searchFilters = [
     'room'              => $filterRoom,
     'credits'           => ($filterCredits !== '' ? $filterCredits : null),
     'status'            => $filterStatus,
-    'open_only'         => $filterOpenOnly,
+    'min_open_seats'    => ($filterMinOpenSeats !== '' ? $filterMinOpenSeats : null),
     'include_cancelled' => true,
 ];
 
-// 5. Query Master Schedule Results
+// 5. Query Master Schedule Results & Cancellation Monitor
 $sections = searchMasterSchedule($conn, $searchFilters);
 $totalSections = count($sections);
 $totalEnrolled = array_sum(array_column($sections, 'Enrolled_Count'));
+$cancelMonitor = getLowEnrollmentCancellationMonitor($conn);
 
 // 6. Inline Section Roster Drill-Down Resolution
 $roster_crn = isset($_GET['roster_crn']) ? filter_var($_GET['roster_crn'], FILTER_VALIDATE_INT) : null;
@@ -184,7 +186,13 @@ if ($attendance_crn) {
                     Comprehensive catalog browser, room capacity auditor, and enrollment roster inspector.
                 </p>
             </div>
-            <div class="d-flex gap-2">
+            <div class="d-flex flex-wrap gap-2">
+                <a href="cancel_sections.php" class="btn btn-outline-danger shadow-sm">
+                    Low-Enrollment Cancellations
+                    <?php if (($cancelMonitor['cancellable_count'] ?? 0) > 0): ?>
+                        <span class="badge bg-danger ms-1"><?= (int)$cancelMonitor['cancellable_count'] ?></span>
+                    <?php endif; ?>
+                </a>
                 <?php if ($canWrite): ?>
                     <a href="create_course_section.php" class="btn btn-success shadow-sm">
                         + Create Course Section
@@ -367,6 +375,8 @@ if ($attendance_crn) {
                                 <option value="2" <?= $filterCredits === 2 ? 'selected' : '' ?>>2 Credits</option>
                                 <option value="3" <?= $filterCredits === 3 ? 'selected' : '' ?>>3 Credits</option>
                                 <option value="4" <?= $filterCredits === 4 ? 'selected' : '' ?>>4 Credits</option>
+                                <option value="5" <?= $filterCredits === 5 ? 'selected' : '' ?>>5 Credits</option>
+                                <option value="6" <?= $filterCredits === 6 ? 'selected' : '' ?>>6 Credits</option>
                             </select>
                         </div>
 
@@ -380,13 +390,11 @@ if ($attendance_crn) {
                             </select>
                         </div>
 
-                        <!-- 11. Open Seats Only & Filter Actions -->
+                        <!-- 11. Min Open Seats & Filter Actions -->
                         <div class="col-md-8 d-flex align-items-end justify-content-between flex-wrap gap-2">
-                            <div class="form-check">
-                                <input class="form-check-input" type="checkbox" name="open_only" value="1" id="filter_open_only" <?= $filterOpenOnly ? 'checked' : '' ?>>
-                                <label class="form-check-label fw-semibold text-secondary" for="filter_open_only">
-                                    Show Open Sections Only (Available Seats &gt; 0)
-                                </label>
+                            <div class="d-flex flex-column">
+                                <label for="filter-min-open-seats" class="form-label fw-semibold small text-muted mb-1">Min Open Seats</label>
+                                <input type="number" name="min_open_seats" id="filter-min-open-seats" min="0" class="form-control form-control-sm" style="max-width: 130px;" placeholder="Any" value="<?= htmlspecialchars((string)$filterMinOpenSeats, ENT_QUOTES, 'UTF-8') ?>">
                             </div>
                             <div class="d-flex gap-2">
                                 <button type="submit" class="btn btn-primary px-4 fw-semibold">
@@ -588,8 +596,7 @@ if ($attendance_crn) {
                                             <th class="text-center">Final Grade</th>
                                         <?php else: ?>
                                             <th class="text-center">Midterm Grade</th>
-                                            <th class="text-center">Final Exam Grade</th>
-                                            <th class="text-center">Final Course Grade</th>
+                                            <th class="text-center">Final Grade</th>
                                         <?php endif; ?>
                                         <th class="text-end pe-3">Actions</th>
                                     </tr>
@@ -611,19 +618,24 @@ if ($attendance_crn) {
                                             <td><span class="badge bg-secondary"><?= htmlspecialchars($st['class_standing'], ENT_QUOTES, 'UTF-8') ?></span></td>
                                             <td><small class="text-muted"><?= htmlspecialchars($st['Attendance_Type'] ?? 'Full-Time', ENT_QUOTES, 'UTF-8') ?></small></td>
                                             <td><small><?= htmlspecialchars($st['Major_Name'] ?? 'Undeclared', ENT_QUOTES, 'UTF-8') ?></small></td>
-                                            <?php if ($isPastRoster): ?>
+                                            <?php if ($isPastRoster):
+                                                $rGrade = trim((string)($st['Grade'] ?? ''));
+                                                $rgUp = strtoupper($rGrade);
+                                                $rgBadge = ($rgUp === 'F') ? 'bg-danger' : (in_array($rgUp, ['D', 'D+'], true) ? 'bg-warning text-dark' : 'bg-success');
+                                            ?>
                                                 <td class="text-center">
-                                                    <?= !empty($st['Grade']) ? '<span class="badge bg-success">' . htmlspecialchars($st['Grade'], ENT_QUOTES, 'UTF-8') . '</span>' : '<span class="text-muted">&mdash;</span>' ?>
+                                                    <?= $rGrade !== '' ? '<span class="badge ' . $rgBadge . '">' . htmlspecialchars($rGrade, ENT_QUOTES, 'UTF-8') . '</span>' : '<span class="text-muted">&mdash;</span>' ?>
                                                 </td>
-                                            <?php else: ?>
+                                            <?php else:
+                                                $rosterFinalGrade = trim((string)(!empty($st['Grade']) ? $st['Grade'] : ($st['Final_Grade'] ?? '')));
+                                                $rfgUp = strtoupper($rosterFinalGrade);
+                                                $rfgBadge = ($rfgUp === 'F') ? 'bg-danger' : (in_array($rfgUp, ['D', 'D+'], true) ? 'bg-warning text-dark' : 'bg-success');
+                                            ?>
                                                 <td class="text-center">
                                                     <?= !empty($st['Midterm_Grade']) ? '<span class="badge bg-info text-dark">' . htmlspecialchars($st['Midterm_Grade'], ENT_QUOTES, 'UTF-8') . '</span>' : '<span class="text-muted">&mdash;</span>' ?>
                                                 </td>
                                                 <td class="text-center">
-                                                    <?= !empty($st['Final_Grade']) ? '<span class="badge bg-primary">' . htmlspecialchars($st['Final_Grade'], ENT_QUOTES, 'UTF-8') . '</span>' : '<span class="text-muted">&mdash;</span>' ?>
-                                                </td>
-                                                <td class="text-center">
-                                                    <?= !empty($st['Grade']) ? '<span class="badge bg-success">' . htmlspecialchars($st['Grade'], ENT_QUOTES, 'UTF-8') . '</span>' : '<span class="text-muted">&mdash;</span>' ?>
+                                                    <?= $rosterFinalGrade !== '' ? '<span class="badge ' . $rfgBadge . '">' . htmlspecialchars($rosterFinalGrade, ENT_QUOTES, 'UTF-8') . '</span>' : '<span class="text-muted">&mdash;</span>' ?>
                                                 </td>
                                             <?php endif; ?>
                                             <td class="text-end pe-3 text-nowrap">
@@ -767,7 +779,7 @@ if ($attendance_crn) {
                                                 <a href="master_schedule.php?semester=<?= (int)$selected_sem_id ?>&attendance_crn=<?= $secCrn ?>#admin-attendance-card" class="btn btn-outline-info" title="View Attendance Matrix">
                                                     Attendance
                                                 </a>
-                                                <?php if (($_SESSION['Security_Level'] ?? 1) >= 2 && !$is_past_sem && $secStatus !== 'Past'): ?>
+                                                <?php if (($_SESSION['Security_Level'] ?? 1) >= 2 && !$is_past_sem && $secStatus === 'Active'): ?>
                                                     <a href="edit_course_section.php?crn=<?= $secCrn ?>" class="btn btn-outline-warning" title="Edit Section">
                                                         Edit
                                                     </a>

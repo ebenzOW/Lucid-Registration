@@ -18,7 +18,7 @@ $errorMessage = $_SESSION['error_message'] ?? null;
 unset($_SESSION['success_message'], $_SESSION['error_message']);
 
 // Fetch list of departments for dropdowns & modals
-$deptStmt = $conn->prepare("SELECT Department_ID, Department_Name FROM DEPARTMENT ORDER BY Department_Name ASC");
+$deptStmt = $conn->prepare("SELECT Department_ID, Department_Name, Course_Prefix FROM DEPARTMENT ORDER BY Department_Name ASC");
 $deptStmt->execute();
 $departmentsList = $deptStmt->get_result()->fetch_all(MYSQLI_ASSOC);
 $deptStmt->close();
@@ -87,7 +87,13 @@ if ($filter_prereq_id !== '') {
 
 $coursesQuery = "
     SELECT c.Course_ID, c.Course_Type, c.Course_Name, c.Course_Description,
-           c.Course_Credits, c.Department_ID, d.Department_Name
+           c.Course_Credits, c.Department_ID, d.Department_Name,
+           (SELECT COUNT(*) FROM COURSE_SECTIONS cs WHERE cs.Course_ID = c.Course_ID) AS Section_Count,
+           (SELECT COUNT(*) FROM STUDENT_HISTORY sh WHERE sh.Course_ID = c.Course_ID) AS History_Count,
+           (SELECT COUNT(*) FROM FACULTY_HISTORY fh WHERE fh.Course_ID = c.Course_ID) AS Fac_History_Count,
+           (SELECT COUNT(*) FROM MAJOR_REQUIREMENTS mr WHERE mr.Course_ID = c.Course_ID) AS Major_Req_Count,
+           (SELECT COUNT(*) FROM MINOR_REQUIREMENTS mnr WHERE mnr.Course_ID = c.Course_ID) AS Minor_Req_Count,
+           (SELECT COUNT(*) FROM COURSE_PREREQUISITE cp_dep WHERE cp_dep.Prerequisite_Course_ID = c.Course_ID) AS Dependent_Prereq_Count
     FROM COURSES c
     LEFT JOIN DEPARTMENT d ON c.Department_ID = d.Department_ID
     {$whereClause}
@@ -286,25 +292,45 @@ $pStmt->close();
                                                 </div>
                                             <?php endif; ?>
                                         </td>
-                                        <?php if ($can_write): ?>
+                                        <?php if ($can_write):
+                                            $secCnt = (int)($c['Section_Count'] ?? 0);
+                                            $histCnt = (int)($c['History_Count'] ?? 0);
+                                            $facHistCnt = (int)($c['Fac_History_Count'] ?? 0);
+                                            $majReqCnt = (int)($c['Major_Req_Count'] ?? 0);
+                                            $minReqCnt = (int)($c['Minor_Req_Count'] ?? 0);
+                                            $depPrereqCnt = (int)($c['Dependent_Prereq_Count'] ?? 0);
+                                            $isCourseInUse = ($secCnt + $histCnt + $facHistCnt + $majReqCnt + $minReqCnt) > 0;
+                                            $canDeleteCourse = (!$isCourseInUse && $depPrereqCnt === 0);
+                                            $deleteReasons = [];
+                                            if ($secCnt > 0) $deleteReasons[] = "{$secCnt} section(s)";
+                                            if ($histCnt > 0) $deleteReasons[] = "{$histCnt} student transcript record(s)";
+                                            if ($facHistCnt > 0) $deleteReasons[] = "{$facHistCnt} faculty history record(s)";
+                                            if ($majReqCnt > 0) $deleteReasons[] = "{$majReqCnt} major requirement(s)";
+                                            if ($minReqCnt > 0) $deleteReasons[] = "{$minReqCnt} minor requirement(s)";
+                                            if ($depPrereqCnt > 0) $deleteReasons[] = "{$depPrereqCnt} dependent course(s)";
+                                            $deleteLockTitle = $canDeleteCourse ? '' : ('Cannot delete: referenced by ' . implode(', ', $deleteReasons));
+                                        ?>
                                             <td class="text-end pe-3">
                                                 <div class="d-flex justify-content-end gap-1">
                                                     <button type="button" class="btn btn-sm btn-outline-primary py-0 px-2 edit-course-btn" style="font-size: 0.78rem;"
                                                         data-bs-toggle="modal"
                                                         data-bs-target="#editCourseModal"
                                                         data-course-id="<?= htmlspecialchars($cid, ENT_QUOTES, 'UTF-8') ?>"
+                                                        data-course-num="<?= (int)(extractCourseNumber($cid) ?? 0) ?>"
                                                         data-course-name="<?= htmlspecialchars($c['Course_Name'], ENT_QUOTES, 'UTF-8') ?>"
                                                         data-course-type="<?= htmlspecialchars($c['Course_Type'], ENT_QUOTES, 'UTF-8') ?>"
                                                         data-credits="<?= (int)$c['Course_Credits'] ?>"
                                                         data-dept-id="<?= (int)$c['Department_ID'] ?>"
                                                         data-description="<?= htmlspecialchars($c['Course_Description'] ?? '', ENT_QUOTES, 'UTF-8') ?>"
+                                                        data-in-use="<?= $isCourseInUse ? '1' : '0' ?>"
                                                         data-prereqs="<?= htmlspecialchars(json_encode(array_column($reqPrereqs, 'Prerequisite_Course_ID')), ENT_QUOTES, 'UTF-8') ?>">
                                                         Edit
                                                     </button>
                                                     <form method="POST" action="manage_courses_process.php" class="d-inline m-0" onsubmit="return confirm('Delete course <?= htmlspecialchars($cid, ENT_QUOTES, 'UTF-8') ?>?');">
                                                         <input type="hidden" name="action" value="delete_course">
                                                         <input type="hidden" name="course_id" value="<?= htmlspecialchars($cid, ENT_QUOTES, 'UTF-8') ?>">
-                                                        <button type="submit" class="btn btn-sm btn-outline-danger py-0 px-2" style="font-size: 0.78rem;">
+                                                        <button type="submit" class="btn btn-sm btn-outline-danger py-0 px-2" style="font-size: 0.78rem;"
+                                                            <?= !$canDeleteCourse ? 'disabled title="' . htmlspecialchars($deleteLockTitle, ENT_QUOTES, 'UTF-8') . '"' : '' ?>>
                                                             Delete
                                                         </button>
                                                     </form>
@@ -336,36 +362,39 @@ $pStmt->close();
                         <div class="modal-body">
                             <div class="row g-3">
                                 <div class="col-md-4">
-                                    <label for="new_course_id" class="form-label fw-semibold">Course ID <span class="text-danger">*</span></label>
-                                    <input type="text" name="course_id" id="new_course_id" class="form-control" placeholder="e.g. CS210" required maxlength="15" pattern="[A-Za-z0-9]+">
-                                    <div class="form-text">Unique code, max 15 chars (e.g. MA150).</div>
+                                    <label for="new_department_id" class="form-label fw-semibold">Department <span class="text-danger">*</span></label>
+                                    <select name="department_id" id="new_department_id" class="form-select" required>
+                                        <option value="" data-prefix="--">Select Department...</option>
+                                        <?php foreach ($departmentsList as $dept): ?>
+                                            <option value="<?= (int)$dept['Department_ID'] ?>" data-prefix="<?= htmlspecialchars($dept['Course_Prefix'], ENT_QUOTES, 'UTF-8') ?>">
+                                                <?= htmlspecialchars($dept['Department_Name'] . ' (' . $dept['Course_Prefix'] . ')', ENT_QUOTES, 'UTF-8') ?>
+                                            </option>
+                                        <?php endforeach; ?>
+                                    </select>
+                                </div>
+                                <div class="col-md-4">
+                                    <label for="new_course_type" class="form-label fw-semibold">Course Type <span class="text-danger">*</span></label>
+                                    <select name="course_type" id="new_course_type" class="form-select" required>
+                                        <option value="Undergraduate">Undergraduate (100–499)</option>
+                                        <option value="Graduate">Graduate (500–999)</option>
+                                    </select>
+                                </div>
+                                <div class="col-md-4">
+                                    <label for="new_course_number" class="form-label fw-semibold">Course ID <span class="text-danger">*</span></label>
+                                    <div class="input-group">
+                                        <span class="input-group-text fw-bold font-monospace" id="new_course_prefix_badge">--</span>
+                                        <input type="number" name="course_number" id="new_course_number" class="form-control" min="100" max="499" placeholder="e.g. 210" required>
+                                    </div>
+                                    <div class="form-text" id="new_course_number_help">Undergraduate courses must use numbers 100–499.</div>
                                 </div>
                                 <div class="col-md-8">
                                     <label for="new_course_name" class="form-label fw-semibold">Course Name <span class="text-danger">*</span></label>
                                     <input type="text" name="course_name" id="new_course_name" class="form-control" placeholder="e.g. Data Structures &amp; Algorithms" required maxlength="100">
                                 </div>
                                 <div class="col-md-4">
-                                    <label for="new_course_type" class="form-label fw-semibold">Course Type <span class="text-danger">*</span></label>
-                                    <select name="course_type" id="new_course_type" class="form-select" required>
-                                        <option value="Undergraduate">Undergraduate</option>
-                                        <option value="Graduate">Graduate</option>
-                                    </select>
-                                </div>
-                                <div class="col-md-4">
                                     <label for="new_course_credits" class="form-label fw-semibold">Credits <span class="text-danger">*</span></label>
                                     <input type="number" name="course_credits" id="new_course_credits" class="form-control" min="1" max="6" value="4" required>
                                     <div class="form-text">Between 1 and 6 credit hours.</div>
-                                </div>
-                                <div class="col-md-4">
-                                    <label for="new_department_id" class="form-label fw-semibold">Department <span class="text-danger">*</span></label>
-                                    <select name="department_id" id="new_department_id" class="form-select" required>
-                                        <option value="">Select Department...</option>
-                                        <?php foreach ($departmentsList as $dept): ?>
-                                            <option value="<?= (int)$dept['Department_ID'] ?>">
-                                                <?= htmlspecialchars($dept['Department_Name'], ENT_QUOTES, 'UTF-8') ?>
-                                            </option>
-                                        <?php endforeach; ?>
-                                    </select>
                                 </div>
                                 <div class="col-12">
                                     <label for="new_course_description" class="form-label fw-semibold">Course Description</label>
@@ -399,7 +428,11 @@ $pStmt->close();
                                     <div class="border rounded p-3 bg-light" style="max-height: 220px; overflow-y: auto;">
                                         <div class="row g-2 prereq-list-container">
                                             <?php foreach ($allCoursesList as $optC): ?>
-                                                <div class="col-md-6 prereq-item" data-dept-id="<?= (int)$optC['Department_ID'] ?>" data-course-id="<?= htmlspecialchars($optC['Course_ID'], ENT_QUOTES, 'UTF-8') ?>">
+                                                <div class="col-md-6 prereq-item"
+                                                     data-dept-id="<?= (int)$optC['Department_ID'] ?>"
+                                                     data-course-id="<?= htmlspecialchars($optC['Course_ID'], ENT_QUOTES, 'UTF-8') ?>"
+                                                     data-course-num="<?= (int)(extractCourseNumber($optC['Course_ID']) ?? 0) ?>"
+                                                     data-course-type="<?= htmlspecialchars($optC['Course_Type'], ENT_QUOTES, 'UTF-8') ?>">
                                                     <div class="form-check">
                                                         <input class="form-check-input prereq-checkbox" type="checkbox" name="prerequisite_ids[]" value="<?= htmlspecialchars($optC['Course_ID'], ENT_QUOTES, 'UTF-8') ?>" id="new_prereq_<?= htmlspecialchars($optC['Course_ID'], ENT_QUOTES, 'UTF-8') ?>">
                                                         <label class="form-check-label small" for="new_prereq_<?= htmlspecialchars($optC['Course_ID'], ENT_QUOTES, 'UTF-8') ?>">
@@ -411,7 +444,7 @@ $pStmt->close();
                                             <?php endforeach; ?>
                                         </div>
                                     </div>
-                                    <div class="form-text">Check any courses required prior to registration.</div>
+                                    <div class="form-text">Only eligible lower-numbered prerequisites are selectable (and Undergraduate courses cannot require Graduate courses).</div>
                                 </div>
                             </div>
                         </div>
@@ -436,6 +469,9 @@ $pStmt->close();
                             <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
                         </div>
                         <div class="modal-body">
+                            <div id="edit_course_in_use_alert" class="alert alert-info small d-none mb-3" role="alert">
+                                This course has active or historical records (sections, transcripts, or major/minor requirements). Credits and prerequisites are locked to protect GPA, credit, and enrollment integrity; only Course Name and Description may be edited.
+                            </div>
                             <div class="row g-3">
                                 <div class="col-md-4">
                                     <label class="form-label fw-semibold">Course ID</label>
@@ -447,25 +483,27 @@ $pStmt->close();
                                     <input type="text" name="course_name" id="edit_course_name" class="form-control" value="" required maxlength="100">
                                 </div>
                                 <div class="col-md-4">
-                                    <label for="edit_course_type" class="form-label fw-semibold">Course Type <span class="text-danger">*</span></label>
-                                    <select name="course_type" id="edit_course_type" class="form-select" required>
+                                    <label for="edit_course_type" class="form-label fw-semibold">Course Type</label>
+                                    <select id="edit_course_type" class="form-select bg-light" disabled>
                                         <option value="Undergraduate">Undergraduate</option>
                                         <option value="Graduate">Graduate</option>
                                     </select>
+                                    <div class="form-text">Locked to the course's 3-digit level number.</div>
                                 </div>
                                 <div class="col-md-4">
                                     <label for="edit_course_credits" class="form-label fw-semibold">Credits <span class="text-danger">*</span></label>
                                     <input type="number" name="course_credits" id="edit_course_credits" class="form-control" min="1" max="6" value="4" required>
                                 </div>
                                 <div class="col-md-4">
-                                    <label for="edit_department_id" class="form-label fw-semibold">Department <span class="text-danger">*</span></label>
-                                    <select name="department_id" id="edit_department_id" class="form-select" required>
+                                    <label for="edit_department_id" class="form-label fw-semibold">Department</label>
+                                    <select id="edit_department_id" class="form-select bg-light" disabled>
                                         <?php foreach ($departmentsList as $dept): ?>
                                             <option value="<?= (int)$dept['Department_ID'] ?>">
                                                 <?= htmlspecialchars($dept['Department_Name'], ENT_QUOTES, 'UTF-8') ?>
                                             </option>
                                         <?php endforeach; ?>
                                     </select>
+                                    <div class="form-text">Locked to the Course ID prefix.</div>
                                 </div>
                                 <div class="col-12">
                                     <label for="edit_course_description" class="form-label fw-semibold">Course Description</label>
@@ -499,7 +537,11 @@ $pStmt->close();
                                     <div class="border rounded p-3 bg-light" style="max-height: 220px; overflow-y: auto;">
                                         <div class="row g-2 prereq-list-container">
                                             <?php foreach ($allCoursesList as $optC): ?>
-                                                <div class="col-md-6 prereq-item" data-dept-id="<?= (int)$optC['Department_ID'] ?>" data-course-id="<?= htmlspecialchars($optC['Course_ID'], ENT_QUOTES, 'UTF-8') ?>">
+                                                <div class="col-md-6 prereq-item"
+                                                     data-dept-id="<?= (int)$optC['Department_ID'] ?>"
+                                                     data-course-id="<?= htmlspecialchars($optC['Course_ID'], ENT_QUOTES, 'UTF-8') ?>"
+                                                     data-course-num="<?= (int)(extractCourseNumber($optC['Course_ID']) ?? 0) ?>"
+                                                     data-course-type="<?= htmlspecialchars($optC['Course_Type'], ENT_QUOTES, 'UTF-8') ?>">
                                                     <div class="form-check">
                                                         <input class="form-check-input prereq-checkbox" type="checkbox" name="prerequisite_ids[]" value="<?= htmlspecialchars($optC['Course_ID'], ENT_QUOTES, 'UTF-8') ?>" id="edit_prereq_<?= htmlspecialchars($optC['Course_ID'], ENT_QUOTES, 'UTF-8') ?>">
                                                         <label class="form-check-label small" for="edit_prereq_<?= htmlspecialchars($optC['Course_ID'], ENT_QUOTES, 'UTF-8') ?>">
@@ -511,7 +553,7 @@ $pStmt->close();
                                             <?php endforeach; ?>
                                         </div>
                                     </div>
-                                    <div class="form-text">Update required prerequisite courses.</div>
+                                    <div class="form-text">Only eligible lower-numbered prerequisites are selectable (and Undergraduate courses cannot require Graduate courses).</div>
                                 </div>
                             </div>
                         </div>
@@ -530,7 +572,7 @@ $pStmt->close();
 
     <script>
     document.addEventListener('DOMContentLoaded', function() {
-        function setupPrereqFilter(modalEl, getSameDeptId) {
+        function setupPrereqFilter(modalEl, getContext) {
             const filterContainer = modalEl.querySelector('.dept-checkboxes-container');
             if (!filterContainer) return;
             const cbs = filterContainer.querySelectorAll('.dept-filter-cb');
@@ -544,17 +586,43 @@ $pStmt->close();
                 cbs.forEach(cb => {
                     if (cb.checked) checkedDeptIds.add(cb.value);
                 });
-                const currentCourseId = modalEl.getAttribute('data-current-course-id') || '';
+                const ctx = getContext ? getContext() : {};
+                const currentCourseId = ctx.currentCourseId || '';
+                const currentNum = parseInt(ctx.currentCourseNum || '0', 10) || 0;
+                const currentType = ctx.currentCourseType || '';
+                const isLocked = Boolean(ctx.isInUse);
 
                 items.forEach(item => {
                     const itemDept = item.getAttribute('data-dept-id');
-                    const itemCid = item.getAttribute('data-course-id');
-                    if (itemCid && itemCid === currentCourseId) {
+                    const itemCid = item.getAttribute('data-course-id') || '';
+                    const itemNum = parseInt(item.getAttribute('data-course-num') || '0', 10) || 0;
+                    const itemType = item.getAttribute('data-course-type') || '';
+                    const prereqCb = item.querySelector('.prereq-checkbox');
+
+                    let eligible = true;
+                    if (currentCourseId && itemCid === currentCourseId) {
+                        eligible = false;
+                    } else if (currentType === 'Undergraduate' && itemType === 'Graduate') {
+                        eligible = false;
+                    } else if (currentNum > 0 && (itemNum <= 0 || itemNum >= currentNum)) {
+                        eligible = false;
+                    }
+
+                    if (!eligible) {
+                        if (prereqCb) {
+                            prereqCb.checked = false;
+                            prereqCb.disabled = true;
+                        }
                         item.classList.add('d-none');
-                    } else if (checkedDeptIds.has(itemDept)) {
-                        item.classList.remove('d-none');
                     } else {
-                        item.classList.add('d-none');
+                        if (prereqCb) {
+                            prereqCb.disabled = isLocked;
+                        }
+                        if (checkedDeptIds.has(itemDept)) {
+                            item.classList.remove('d-none');
+                        } else {
+                            item.classList.add('d-none');
+                        }
                     }
                 });
             }
@@ -577,7 +645,8 @@ $pStmt->close();
 
             if (btnSame) {
                 btnSame.addEventListener('click', function() {
-                    const sameDept = getSameDeptId ? getSameDeptId() : '';
+                    const ctx = getContext ? getContext() : {};
+                    const sameDept = ctx.sameDeptId || '';
                     cbs.forEach(cb => {
                         cb.checked = (Boolean(sameDept) && String(cb.value) === String(sameDept));
                     });
@@ -590,15 +659,65 @@ $pStmt->close();
 
         const addModal = document.getElementById('addCourseModal');
         if (addModal) {
+            const newDeptSelect = addModal.querySelector('#new_department_id');
+            const newTypeSelect = addModal.querySelector('#new_course_type');
+            const newNumInput   = addModal.querySelector('#new_course_number');
+            const newPrefixBadge = addModal.querySelector('#new_course_prefix_badge');
+            const newNumHelp    = addModal.querySelector('#new_course_number_help');
+
+            function syncAddCourseControls() {
+                if (newDeptSelect && newPrefixBadge) {
+                    const selOpt = newDeptSelect.options[newDeptSelect.selectedIndex];
+                    const prefix = selOpt ? (selOpt.getAttribute('data-prefix') || '--') : '--';
+                    newPrefixBadge.textContent = prefix;
+                }
+                if (newTypeSelect && newNumInput && newNumHelp) {
+                    const isGrad = (newTypeSelect.value === 'Graduate');
+                    newNumInput.min = isGrad ? '500' : '100';
+                    newNumInput.max = isGrad ? '999' : '499';
+                    newNumInput.placeholder = isGrad ? 'e.g. 510' : 'e.g. 210';
+                    newNumHelp.textContent = isGrad
+                        ? 'Graduate courses must use numbers 500–999.'
+                        : 'Undergraduate courses must use numbers 100–499.';
+                }
+                if (addModal._updatePrereqVisibility) {
+                    addModal._updatePrereqVisibility();
+                }
+            }
+
             setupPrereqFilter(addModal, function() {
-                return addModal.querySelector('#new_department_id').value;
+                return {
+                    sameDeptId: newDeptSelect ? newDeptSelect.value : '',
+                    currentCourseId: '',
+                    currentCourseNum: newNumInput ? newNumInput.value : 0,
+                    currentCourseType: newTypeSelect ? newTypeSelect.value : '',
+                };
             });
+
+            if (newDeptSelect) newDeptSelect.addEventListener('change', syncAddCourseControls);
+            if (newTypeSelect) newTypeSelect.addEventListener('change', syncAddCourseControls);
+            if (newNumInput) {
+                newNumInput.addEventListener('input', function() {
+                    if (addModal._updatePrereqVisibility) addModal._updatePrereqVisibility();
+                });
+                newNumInput.addEventListener('change', function() {
+                    if (addModal._updatePrereqVisibility) addModal._updatePrereqVisibility();
+                });
+            }
+            addModal.addEventListener('show.bs.modal', syncAddCourseControls);
         }
 
         const editModal = document.getElementById('editCourseModal');
         if (editModal) {
             setupPrereqFilter(editModal, function() {
-                return editModal.querySelector('#edit_department_id').value;
+                const deptInput = editModal.querySelector('#edit_department_id');
+                return {
+                    sameDeptId: deptInput ? deptInput.value : '',
+                    currentCourseId: editModal.getAttribute('data-current-course-id') || '',
+                    currentCourseNum: editModal.getAttribute('data-current-course-num') || '0',
+                    currentCourseType: editModal.getAttribute('data-current-course-type') || '',
+                    isInUse: editModal.getAttribute('data-in-use') === '1',
+                };
             });
 
             editModal.addEventListener('show.bs.modal', function(event) {
@@ -606,11 +725,13 @@ $pStmt->close();
                 if (!btn) return;
 
                 const cid = btn.getAttribute('data-course-id') || '';
+                const cnum = btn.getAttribute('data-course-num') || '0';
                 const name = btn.getAttribute('data-course-name') || '';
                 const type = btn.getAttribute('data-course-type') || 'Undergraduate';
                 const credits = btn.getAttribute('data-credits') || '4';
                 const deptId = btn.getAttribute('data-dept-id') || '';
                 const desc = btn.getAttribute('data-description') || '';
+                const isInUse = (btn.getAttribute('data-in-use') === '1');
                 let prereqs = [];
                 try {
                     prereqs = JSON.parse(btn.getAttribute('data-prereqs') || '[]');
@@ -619,6 +740,15 @@ $pStmt->close();
                 }
 
                 editModal.setAttribute('data-current-course-id', cid);
+                editModal.setAttribute('data-current-course-num', cnum);
+                editModal.setAttribute('data-current-course-type', type);
+                editModal.setAttribute('data-in-use', isInUse ? '1' : '0');
+
+                const inUseAlert = editModal.querySelector('#edit_course_in_use_alert');
+                if (inUseAlert) {
+                    inUseAlert.classList.toggle('d-none', !isInUse);
+                }
+
                 const titleEl = editModal.querySelector('#edit_modal_title');
                 if (titleEl) titleEl.textContent = 'Edit Course: ' + cid;
 
@@ -635,7 +765,11 @@ $pStmt->close();
                 if (typeInput) typeInput.value = type;
 
                 const creditsInput = editModal.querySelector('#edit_course_credits');
-                if (creditsInput) creditsInput.value = credits;
+                if (creditsInput) {
+                    creditsInput.value = credits;
+                    creditsInput.readOnly = isInUse;
+                    creditsInput.classList.toggle('bg-light', isInUse);
+                }
 
                 const deptInput = editModal.querySelector('#edit_department_id');
                 if (deptInput) deptInput.value = deptId;
@@ -646,12 +780,19 @@ $pStmt->close();
                 // Sync prereq checkboxes
                 const prereqCbs = editModal.querySelectorAll('.prereq-checkbox');
                 prereqCbs.forEach(cb => {
+                    cb.disabled = isInUse;
                     cb.checked = prereqs.includes(cb.value);
                 });
 
-                // Reset department checkboxes to checked
+                // Reset and lock/unlock department filter controls based on usage
                 const deptCbs = editModal.querySelectorAll('.dept-filter-cb');
-                deptCbs.forEach(cb => cb.checked = true);
+                deptCbs.forEach(cb => {
+                    cb.checked = true;
+                    cb.disabled = isInUse;
+                });
+                editModal.querySelectorAll('.btn-dept-all, .btn-dept-clear, .btn-dept-same').forEach(b => {
+                    b.disabled = isInUse;
+                });
 
                 if (editModal._updatePrereqVisibility) {
                     editModal._updatePrereqVisibility();
@@ -660,8 +801,5 @@ $pStmt->close();
         }
     });
     </script>
-
-    <!-- Bootstrap 5.3 JS Bundle -->
-    <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js"></script>
 </body>
 </html>

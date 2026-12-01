@@ -58,7 +58,18 @@ $totalCredits = (int)($transcriptData['total_credits'] ?? 0);
                                     <td class="text-center"><?= (int)($sc['credits_attempted'] ?? 0) ?></td>
                                     <td class="text-center"><?= (int)($sc['credits_earned'] ?? 0) ?></td>
                                     <td class="text-center">
-                                        <span class="badge bg-success"><?= htmlspecialchars($sc['Grade'] ?? '', ENT_QUOTES, 'UTF-8') ?></span>
+                                        <?php
+                                            $tGrade = trim((string)($sc['Grade'] ?? ''));
+                                            $tgUpper = strtoupper($tGrade);
+                                            if ($tgUpper === 'F') {
+                                                $tgBadgeClass = 'bg-danger';
+                                            } elseif (in_array($tgUpper, ['D', 'D+'], true)) {
+                                                $tgBadgeClass = 'bg-warning text-dark';
+                                            } else {
+                                                $tgBadgeClass = 'bg-success';
+                                            }
+                                        ?>
+                                        <span class="badge <?= $tgBadgeClass ?>"><?= htmlspecialchars($tGrade, ENT_QUOTES, 'UTF-8') ?></span>
                                     </td>
                                 </tr>
                             <?php endforeach; ?>

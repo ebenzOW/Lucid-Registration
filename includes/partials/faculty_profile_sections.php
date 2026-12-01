@@ -57,8 +57,7 @@
                                     <th class="text-center">Final Grade</th>
                                 <?php else: ?>
                                     <th class="text-center">Midterm Grade</th>
-                                    <th class="text-center">Final Exam Grade</th>
-                                    <th class="text-center">Final Course Grade</th>
+                                    <th class="text-center">Final Grade</th>
                                 <?php endif; ?>
                                 <th class="text-end pe-3">Profile</th>
                             </tr>
@@ -80,19 +79,24 @@
                                     <td><span class="badge bg-secondary"><?= htmlspecialchars($st['class_standing'], ENT_QUOTES, 'UTF-8') ?></span></td>
                                     <td><small class="text-muted"><?= htmlspecialchars($st['Attendance_Type'] ?? 'Full-Time', ENT_QUOTES, 'UTF-8') ?></small></td>
                                     <td><small><?= htmlspecialchars($st['Major_Name'] ?? 'Undeclared', ENT_QUOTES, 'UTF-8') ?></small></td>
-                                    <?php if ($isPastRoster): ?>
+                                    <?php if ($isPastRoster):
+                                        $pGrade = trim((string)($st['Grade'] ?? ''));
+                                        $pgUp = strtoupper($pGrade);
+                                        $pgBadge = ($pgUp === 'F') ? 'bg-danger' : (in_array($pgUp, ['D', 'D+'], true) ? 'bg-warning text-dark' : 'bg-success');
+                                    ?>
                                         <td class="text-center">
-                                            <?= !empty($st['Grade']) ? '<span class="badge bg-success">' . htmlspecialchars($st['Grade'], ENT_QUOTES, 'UTF-8') . '</span>' : '<span class="text-muted">&mdash;</span>' ?>
+                                            <?= $pGrade !== '' ? '<span class="badge ' . $pgBadge . '">' . htmlspecialchars($pGrade, ENT_QUOTES, 'UTF-8') . '</span>' : '<span class="text-muted">&mdash;</span>' ?>
                                         </td>
-                                    <?php else: ?>
+                                    <?php else:
+                                        $rosterFinal = trim((string)(!empty($st['Grade']) ? $st['Grade'] : ($st['Final_Grade'] ?? '')));
+                                        $rfUp = strtoupper($rosterFinal);
+                                        $rfBadge = ($rfUp === 'F') ? 'bg-danger' : (in_array($rfUp, ['D', 'D+'], true) ? 'bg-warning text-dark' : 'bg-success');
+                                    ?>
                                         <td class="text-center">
                                             <?= !empty($st['Midterm_Grade']) ? '<span class="badge bg-info text-dark">' . htmlspecialchars($st['Midterm_Grade'], ENT_QUOTES, 'UTF-8') . '</span>' : '<span class="text-muted">&mdash;</span>' ?>
                                         </td>
                                         <td class="text-center">
-                                            <?= !empty($st['Final_Grade']) ? '<span class="badge bg-primary">' . htmlspecialchars($st['Final_Grade'], ENT_QUOTES, 'UTF-8') . '</span>' : '<span class="text-muted">&mdash;</span>' ?>
-                                        </td>
-                                        <td class="text-center">
-                                            <?= !empty($st['Grade']) ? '<span class="badge bg-success">' . htmlspecialchars($st['Grade'], ENT_QUOTES, 'UTF-8') . '</span>' : '<span class="text-muted">&mdash;</span>' ?>
+                                            <?= $rosterFinal !== '' ? '<span class="badge ' . $rfBadge . '">' . htmlspecialchars($rosterFinal, ENT_QUOTES, 'UTF-8') . '</span>' : '<span class="text-muted">&mdash;</span>' ?>
                                         </td>
                                     <?php endif; ?>
                                     <td class="text-end pe-3">
@@ -236,9 +240,13 @@ if (!$canViewPrivate) {
     <div class="card shadow-sm border-0 mb-4">
         <div class="card-header bg-white py-3 d-flex justify-content-between align-items-center">
             <h5 class="mb-0 fw-bold">Assigned Academic Advisees</h5>
-            <span class="badge <?= count($facultyAdvisees) >= 15 ? 'bg-danger' : 'bg-primary' ?>">
-                <?= count($facultyAdvisees) ?> / 15 Advisees
-            </span>
+            <?php if (stripos((string)($facultyData['Faculty_Type'] ?? ''), 'Part') !== false): ?>
+                <span class="badge bg-secondary">N/A (Part-Time)</span>
+            <?php else: ?>
+                <span class="badge <?= count($facultyAdvisees) >= 15 ? 'bg-danger' : 'bg-primary' ?>">
+                    <?= count($facultyAdvisees) ?> / 15 Advisees
+                </span>
+            <?php endif; ?>
         </div>
         <div class="card-body p-0">
             <?php if (empty($facultyAdvisees)): ?>

@@ -4,10 +4,10 @@
  * Admin Portal - Edit Course Section
  *
  * Allows Level 2+ administrators to update section assignments (Faculty, Room,
- * Time Slot, Seats, and Status) subject to semester lifecycle rules:
- * - Past Semesters (End_Date < today or 'Past'): Readonly, no edits allowed.
- * - Current Semester: Instructor & Room only.
- * - Future Semesters: Full editing (Instructor, Room, Time Slot, Seats, Status).
+ * Time Slot, Seats) subject to semester lifecycle rules:
+ * - Past / Cancelled Sections: Readonly, no edits allowed.
+ * - Current Semester: Instructor only.
+ * - Future Semesters: Instructor, Room, Time Slot, and Seat Capacity (cancellations are handled via Low-Enrollment Cancellations).
  */
 
 require_once 'admin_guard.php';
@@ -69,8 +69,10 @@ $activeTerms  = getActiveSemesters($conn, true);
 $currentSemId = $activeTerms['current_id'];
 $semId        = (int)$sec['Semester_ID'];
 $isPast       = isPastSemester($sec) || (($sec['Status'] ?? '') === 'Past');
-$isCurrent    = (!$isPast && classifySemester($sec, $currentSemId) === 'Current');
-$isFuture     = (!$isPast && !$isCurrent);
+$isCancelled  = (($sec['Status'] ?? 'Active') === 'Cancelled');
+$isCurrent    = (!$isPast && !$isCancelled && classifySemester($sec, $currentSemId) === 'Current');
+$isFuture     = (!$isPast && !$isCancelled && !$isCurrent);
+$isEditable   = (!$isPast && !$isCancelled && $secLevel >= 2);
 $enrolledCount      = (int)$sec['Enrolled_Count'];
 $currentCapacity    = $enrolledCount + (int)$sec['Available_seats'];
 $minAllowedCapacity = max(5, $enrolledCount);
@@ -86,14 +88,17 @@ $eligibleFaculty = getEligibleProfessorsForSection(
     (int)$sec['Faculty_ID']
 );
 
-$eligibleRooms = getEligibleRoomsForSection(
-    $conn,
-    $semId,
-    (int)$sec['Time_Slot_ID'],
-    $enrolledCount,
-    $crn,
-    (string)$sec['Room_ID']
-);
+$eligibleRooms = [];
+if ($isFuture) {
+    $eligibleRooms = getEligibleRoomsForSection(
+        $conn,
+        $semId,
+        (int)$sec['Time_Slot_ID'],
+        $enrolledCount,
+        $crn,
+        (string)$sec['Room_ID']
+    );
+}
 
 // Fetch All University Time Slots & True-Overlap Conflict Map for Future editing
 $timeSlots = getAllTimeSlots($conn);
@@ -164,17 +169,21 @@ if ($isFuture) {
             </div>
         <?php endif; ?>
 
-        <?php if ($isPast): ?>
+        <?php if ($isCancelled): ?>
+            <div class="alert alert-danger shadow-sm">
+                <strong>Cancelled Section:</strong> This course section was cancelled and is read-only.
+            </div>
+        <?php elseif ($isPast): ?>
             <div class="alert alert-secondary shadow-sm">
                 <strong>Historical Section:</strong> This section belongs to a concluded term (<?= htmlspecialchars($sec['Semester_Name'] . ' ' . $sec['Semester_Year'], ENT_QUOTES, 'UTF-8') ?>) and cannot be edited.
             </div>
         <?php elseif ($isCurrent): ?>
             <div class="alert alert-info shadow-sm">
-                <strong>Active Term Lifecycle:</strong> <?= htmlspecialchars($sec['Semester_Name'] . ' ' . $sec['Semester_Year'], ENT_QUOTES, 'UTF-8') ?> is currently in session. Course schedule time slot and capacity are locked; only Instructor and Room re-assignments are permitted.
+                <strong>Active Term Lifecycle:</strong> <?= htmlspecialchars($sec['Semester_Name'] . ' ' . $sec['Semester_Year'], ENT_QUOTES, 'UTF-8') ?> is currently in session. Room, time slot, and seat capacity are locked; only Instructor re-assignment is permitted.
             </div>
         <?php elseif ($isFuture): ?>
             <div class="alert alert-primary shadow-sm">
-                <strong>Upcoming Term:</strong> <?= htmlspecialchars($sec['Semester_Name'] . ' ' . $sec['Semester_Year'], ENT_QUOTES, 'UTF-8') ?> has not started. Full editing of Instructor, Room, Time Slot, Seats, and Status is permitted.
+                <strong>Upcoming Term:</strong> <?= htmlspecialchars($sec['Semester_Name'] . ' ' . $sec['Semester_Year'], ENT_QUOTES, 'UTF-8') ?> has not started. Editing of Instructor, Room, Time Slot, and Seat Capacity is permitted. Section cancellations are handled exclusively via <a href="cancel_sections.php" class="alert-link">Low-Enrollment Cancellations</a>.
             </div>
         <?php endif; ?>
 
@@ -215,14 +224,14 @@ if ($isFuture) {
                             <label for="faculty_id" class="form-label fw-bold small text-muted">
                                 Assigned Instructor <span class="text-danger">*</span>
                             </label>
-                            <?php if ($isPast || $secLevel < 2): ?>
+                            <?php if (!$isEditable): ?>
                                 <input type="text" class="form-control" value="<?= htmlspecialchars($sec['Instructor_Name'], ENT_QUOTES, 'UTF-8') ?>" disabled>
                             <?php else: ?>
                                 <select name="faculty_id" id="faculty_id" class="form-select" required>
                                     <?php foreach ($eligibleFaculty as $fac): 
                                         $fId = (int)$fac['Faculty_ID'];
                                         $selected = ($fId === (int)$sec['Faculty_ID']) ? 'selected' : '';
-                                        $label = $fac['full_name'] . ' (' . $fac['Faculty_Type'] . ' - Load: ' . $fac['current_load'] . '/' . $fac['max_load'] . ')';
+                                        $label = $fac['full_name'] . ' (' . $fac['Faculty_Type'] . ' - Load: ' . $fac['current_load'] . '/' . $fac['max_load'] . ')' . (!empty($fac['is_current']) ? ' [Current]' : '');
                                     ?>
                                         <option value="<?= $fId ?>" <?= $selected ?>>
                                             <?= htmlspecialchars($label, ENT_QUOTES, 'UTF-8') ?>
@@ -238,8 +247,9 @@ if ($isFuture) {
                             <label for="room_id" class="form-label fw-bold small text-muted">
                                 Assigned Room <span class="text-danger">*</span>
                             </label>
-                            <?php if ($isPast || $secLevel < 2): ?>
+                            <?php if (!$isFuture || !$isEditable): ?>
                                 <input type="text" class="form-control" value="<?= htmlspecialchars($sec['Building_Name'] . ' ' . $sec['Room_NO'], ENT_QUOTES, 'UTF-8') ?>" disabled>
+                                <div class="form-text small text-muted">Locked for active, cancelled, or past sections.</div>
                             <?php else: ?>
                                 <select name="room_id" id="room_id" class="form-select" required>
                                     <?php foreach ($eligibleRooms as $rm): 
@@ -263,9 +273,9 @@ if ($isFuture) {
                             <label for="time_slot_id" class="form-label fw-bold small text-muted">
                                 Scheduled Time Slot <span class="text-danger">*</span>
                             </label>
-                            <?php if (!$isFuture || $secLevel < 2): ?>
+                            <?php if (!$isFuture || !$isEditable): ?>
                                 <input type="text" class="form-control" value="<?= htmlspecialchars(formatSchedule($sec['Time_Slot_Day'], $sec['Start_Time'], $sec['End_Time']), ENT_QUOTES, 'UTF-8') ?>" disabled>
-                                <div class="form-text small text-muted">Locked for active or past terms.</div>
+                                <div class="form-text small text-muted">Locked for active, cancelled, or past sections.</div>
                             <?php else: ?>
                                 <select name="time_slot_id" id="time_slot_id" class="form-select" required>
                                     <?php foreach ($timeSlots as $ts): 
@@ -284,12 +294,12 @@ if ($isFuture) {
 
                         <!-- 4. Seat Capacity -->
                         <div class="col-md-3">
-                            <?php if (!$isFuture || $secLevel < 2): ?>
+                            <?php if (!$isFuture || !$isEditable): ?>
                                 <label class="form-label fw-bold small text-muted">
                                     Available Seats <span class="text-danger">*</span>
                                 </label>
                                 <input type="number" class="form-control" value="<?= (int)$sec['Available_seats'] ?>" disabled>
-                                <div class="form-text small text-muted">Locked for active term.</div>
+                                <div class="form-text small text-muted">Locked for active, cancelled, or past sections.</div>
                             <?php else: ?>
                                 <label for="seat_capacity" class="form-label fw-bold small text-muted">
                                     Total Seat Capacity <span class="text-danger">*</span>
@@ -302,23 +312,17 @@ if ($isFuture) {
                             <?php endif; ?>
                         </div>
 
-                        <!-- 5. Status -->
+                        <!-- 5. Status (Read-Only) -->
                         <div class="col-md-3">
-                            <label for="status" class="form-label fw-bold small text-muted">
-                                Section Status <span class="text-danger">*</span>
+                            <label class="form-label fw-bold small text-muted">
+                                Section Status
                             </label>
-                            <?php if (!$isFuture || $secLevel < 2): ?>
-                                <input type="text" class="form-control" value="<?= htmlspecialchars($sec['Status'] ?? 'Active', ENT_QUOTES, 'UTF-8') ?>" disabled>
-                            <?php else: ?>
-                                <select name="status" id="status" class="form-select" required>
-                                    <option value="Active" <?= ($sec['Status'] ?? 'Active') === 'Active' ? 'selected' : '' ?>>Active</option>
-                                    <option value="Cancelled" <?= ($sec['Status'] ?? '') === 'Cancelled' ? 'selected' : '' ?>>Cancelled</option>
-                                </select>
-                            <?php endif; ?>
+                            <input type="text" class="form-control" value="<?= htmlspecialchars($sec['Status'] ?? 'Active', ENT_QUOTES, 'UTF-8') ?>" disabled>
+                            <div class="form-text small text-muted">Read-only.</div>
                         </div>
                     </div>
 
-                    <?php if (!$isPast && $secLevel >= 2): ?>
+                    <?php if ($isEditable): ?>
                         <hr class="my-4">
                         <div class="d-flex justify-content-between align-items-center">
                             <a href="master_schedule.php?semester=<?= $semId ?>&crn=<?= $crn ?>" class="btn btn-outline-secondary">

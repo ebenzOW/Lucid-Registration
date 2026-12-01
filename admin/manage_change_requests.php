@@ -16,7 +16,7 @@ $errorMessage   = $_SESSION['error_message'] ?? '';
 unset($_SESSION['success_message'], $_SESSION['error_message']);
 
 $activeTab = $_GET['tab'] ?? 'requests';
-if (!in_array($activeTab, ['requests', 'audit_log', 'activity_log'], true)) {
+if (!in_array($activeTab, ['requests', 'grade_requests', 'audit_log', 'activity_log'], true)) {
     $activeTab = 'requests';
 }
 
@@ -34,14 +34,19 @@ $validEntities = [
     'All',
     'User',
     'Profile Request',
+    'Grade Request',
+    'Enrollment',
     'Student Hold',
     'Advisor',
     'Course',
     'Course Section',
+    'Period',
+    'Time Slot',
     'Major',
     'Minor',
     'Requirement',
     'Semester',
+    'DEPARTMENT',
     'Building',
     'Room',
 ];
@@ -204,6 +209,85 @@ while ($aRow = $actRes->fetch_assoc()) {
 }
 $actStmt->close();
 
+// -----------------------------------------------------------------------------
+// 4. Fetch GRADE_CHANGE_REQUESTS Post-Deadline Faculty Grade Requests
+// -----------------------------------------------------------------------------
+$gradeReqStmt = $conn->prepare("
+    SELECT
+        g.Request_ID,
+        g.CRN,
+        g.Student_ID,
+        g.Faculty_ID,
+        g.Grade_Type,
+        g.Old_Grade,
+        g.Requested_Grade,
+        g.Request_Reason,
+        g.Request_Status,
+        g.Requested_At,
+        g.Reviewed_By,
+        g.Reviewed_At,
+        g.Admin_Notes,
+        u_stu.User_FName AS Student_FName,
+        u_stu.User_LName AS Student_LName,
+        u_fac.User_FName AS Faculty_FName,
+        u_fac.User_LName AS Faculty_LName,
+        u_rev.User_FName AS Reviewer_FName,
+        u_rev.User_LName AS Reviewer_LName,
+        cs.Course_ID,
+        cs.Section_Number,
+        c.Course_Name,
+        sem.Semester_Name,
+        sem.Semester_Year
+    FROM GRADE_CHANGE_REQUESTS g
+    JOIN `USER` u_stu ON g.Student_ID = u_stu.User_ID
+    JOIN `USER` u_fac ON g.Faculty_ID = u_fac.User_ID
+    JOIN COURSE_SECTIONS cs ON g.CRN = cs.CRN
+    JOIN COURSES c ON cs.Course_ID = c.Course_ID
+    JOIN SEMESTER sem ON cs.Semester_ID = sem.Semester_ID
+    LEFT JOIN `USER` u_rev ON g.Reviewed_By = u_rev.User_ID
+    ORDER BY
+        CASE WHEN g.Request_Status = 'Pending' THEN 0 ELSE 1 END ASC,
+        g.Requested_At DESC,
+        g.Request_ID DESC
+");
+$gradeReqStmt->execute();
+$gradeReqRes = $gradeReqStmt->get_result();
+
+$gradeRequests = [];
+$pendingGradeCount = 0;
+$approvedGradeCount = 0;
+$rejectedGradeCount = 0;
+
+while ($gRow = $gradeReqRes->fetch_assoc()) {
+    if ($gRow['Request_Status'] === 'Pending') {
+        $pendingGradeCount++;
+    } elseif ($gRow['Request_Status'] === 'Approved') {
+        $approvedGradeCount++;
+    } elseif ($gRow['Request_Status'] === 'Rejected') {
+        $rejectedGradeCount++;
+    }
+
+    if ($statusFilter !== 'All' && $gRow['Request_Status'] !== $statusFilter) {
+        continue;
+    }
+    if ($searchUser !== '') {
+        $stuName = trim(($gRow['Student_FName'] ?? '') . ' ' . ($gRow['Student_LName'] ?? ''));
+        $facName = trim(($gRow['Faculty_FName'] ?? '') . ' ' . ($gRow['Faculty_LName'] ?? ''));
+        $gMatch = stripos($stuName, $searchUser) !== false
+               || stripos($facName, $searchUser) !== false
+               || stripos((string)$gRow['Student_ID'], $searchUser) !== false
+               || stripos((string)$gRow['Faculty_ID'], $searchUser) !== false
+               || stripos((string)$gRow['CRN'], $searchUser) !== false
+               || stripos((string)($gRow['Course_ID'] ?? ''), $searchUser) !== false
+               || stripos((string)($gRow['Course_Name'] ?? ''), $searchUser) !== false;
+        if (!$gMatch) {
+            continue;
+        }
+    }
+    $gradeRequests[] = $gRow;
+}
+$gradeReqStmt->close();
+
 /**
  * Compute field-level diffs between Current and Requested values (for Pending / Rejected rows).
  */
@@ -243,7 +327,7 @@ function computeRequestDiffs(array $r): array {
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Profile Change Requests &amp; Audit Log | Lucid University Admin</title>
+    <title>Change Requests &amp; System Audit Hub | Lucid University Admin</title>
     <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" rel="stylesheet">
     <style>
         .diff-old {
@@ -271,9 +355,9 @@ function computeRequestDiffs(array $r): array {
         <!-- Page Header: consistent with View Users and Manage Advisors -->
         <div class="d-flex flex-wrap justify-content-between align-items-center mb-4 gap-2">
             <div>
-                <h2 class="fw-bold mb-1">Profile Change Requests &amp; System Audit Hub</h2>
+                <h2 class="fw-bold mb-1">Change Requests &amp; System Audit Hub</h2>
                 <div class="text-secondary">
-                    Review student and faculty profile update requests, inspect <code>USER_UPDATE_LOG</code> records, and track all administrator activity in <code>ADMIN_ACTIVITY_LOG</code>.
+                    Review student and faculty profile update requests, approve or reject post-deadline faculty grade change requests, inspect <code>USER_UPDATE_LOG</code> records, and track all administrator activity in <code>ADMIN_ACTIVITY_LOG</code>.
                 </div>
             </div>
             <div class="d-flex flex-wrap align-items-center gap-2">
@@ -306,20 +390,29 @@ function computeRequestDiffs(array $r): array {
         <?php endif; ?>
 
         <!-- Summary metrics: individual cards, like the other admin pages -->
-        <div class="row row-cols-1 row-cols-sm-2 row-cols-xl-5 g-3 mb-4">
+        <div class="row row-cols-1 row-cols-sm-2 row-cols-lg-3 row-cols-xl-6 g-3 mb-4">
             <div class="col">
                 <div class="card border-0 shadow-sm rounded-3 h-100">
                     <div class="card-body p-3">
-                        <div class="text-secondary small text-uppercase fw-bold">Pending Review</div>
+                        <div class="text-secondary small text-uppercase fw-bold">Pending Profile</div>
                         <div class="fs-4 fw-bold text-warning"><?= $pendingCount ?></div>
-                        <div class="small text-muted">Awaiting admin decision</div>
+                        <div class="small text-muted">Profile updates pending</div>
                     </div>
                 </div>
             </div>
             <div class="col">
                 <div class="card border-0 shadow-sm rounded-3 h-100">
                     <div class="card-body p-3">
-                        <div class="text-secondary small text-uppercase fw-bold">Approved Requests</div>
+                        <div class="text-secondary small text-uppercase fw-bold">Pending Grade</div>
+                        <div class="fs-4 fw-bold text-danger"><?= $pendingGradeCount ?></div>
+                        <div class="small text-muted">Grade requests pending</div>
+                    </div>
+                </div>
+            </div>
+            <div class="col">
+                <div class="card border-0 shadow-sm rounded-3 h-100">
+                    <div class="card-body p-3">
+                        <div class="text-secondary small text-uppercase fw-bold">Approved Profile</div>
                         <div class="fs-4 fw-bold text-success"><?= $approvedCount ?></div>
                         <div class="small text-muted">Applied to USER table</div>
                     </div>
@@ -328,8 +421,8 @@ function computeRequestDiffs(array $r): array {
             <div class="col">
                 <div class="card border-0 shadow-sm rounded-3 h-100">
                     <div class="card-body p-3">
-                        <div class="text-secondary small text-uppercase fw-bold">Rejected Requests</div>
-                        <div class="fs-4 fw-bold text-danger"><?= $rejectedCount ?></div>
+                        <div class="text-secondary small text-uppercase fw-bold">Rejected Profile</div>
+                        <div class="fs-4 fw-bold text-secondary"><?= $rejectedCount ?></div>
                         <div class="small text-muted">Declined by administrator</div>
                     </div>
                 </div>
@@ -365,6 +458,15 @@ function computeRequestDiffs(array $r): array {
                         </a>
                     </li>
                     <li class="nav-item">
+                        <a class="nav-link <?= $activeTab === 'grade_requests' ? 'active fw-bold' : 'text-dark' ?>"
+                           href="?tab=grade_requests&status=<?= urlencode($statusFilter) ?>&search_user=<?= urlencode($searchUser) ?>">
+                            Grade Change Requests (<?= count($gradeRequests) ?>)
+                            <?php if ($pendingGradeCount > 0): ?>
+                                <span class="badge bg-danger ms-1"><?= $pendingGradeCount ?></span>
+                            <?php endif; ?>
+                        </a>
+                    </li>
+                    <li class="nav-item">
                         <a class="nav-link <?= $activeTab === 'audit_log' ? 'active fw-bold' : 'text-dark' ?>"
                            href="?tab=audit_log&role=<?= urlencode($roleFilter) ?>&search_user=<?= urlencode($searchUser) ?>">
                             USER_UPDATE_LOG Audit Trail (<?= count($auditLogs) ?>)
@@ -385,12 +487,16 @@ function computeRequestDiffs(array $r): array {
             <div class="card-body p-3 bg-white">
                 <form method="GET" action="manage_change_requests.php" class="d-flex flex-wrap gap-2 align-items-center">
                     <input type="hidden" name="tab" value="<?= htmlspecialchars($activeTab, ENT_QUOTES, 'UTF-8') ?>">
-                    <?php if ($activeTab === 'requests'): ?>
+                    <?php if ($activeTab === 'requests' || $activeTab === 'grade_requests'):
+                        $cntPending  = ($activeTab === 'grade_requests') ? $pendingGradeCount : $pendingCount;
+                        $cntApproved = ($activeTab === 'grade_requests') ? $approvedGradeCount : $approvedCount;
+                        $cntRejected = ($activeTab === 'grade_requests') ? $rejectedGradeCount : $rejectedCount;
+                    ?>
                         <select name="status" class="form-select form-select-sm" style="width: auto;" onchange="this.form.submit()">
                             <option value="All" <?= $statusFilter === 'All' ? 'selected' : '' ?>>All Statuses</option>
-                            <option value="Pending" <?= $statusFilter === 'Pending' ? 'selected' : '' ?>>Pending Only (<?= $pendingCount ?>)</option>
-                            <option value="Approved" <?= $statusFilter === 'Approved' ? 'selected' : '' ?>>Approved Only (<?= $approvedCount ?>)</option>
-                            <option value="Rejected" <?= $statusFilter === 'Rejected' ? 'selected' : '' ?>>Rejected Only (<?= $rejectedCount ?>)</option>
+                            <option value="Pending" <?= $statusFilter === 'Pending' ? 'selected' : '' ?>>Pending Only (<?= $cntPending ?>)</option>
+                            <option value="Approved" <?= $statusFilter === 'Approved' ? 'selected' : '' ?>>Approved Only (<?= $cntApproved ?>)</option>
+                            <option value="Rejected" <?= $statusFilter === 'Rejected' ? 'selected' : '' ?>>Rejected Only (<?= $cntRejected ?>)</option>
                         </select>
                     <?php endif; ?>
                     <?php if ($activeTab === 'activity_log'): ?>
@@ -401,15 +507,22 @@ function computeRequestDiffs(array $r): array {
                                 </option>
                             <?php endforeach; ?>
                         </select>
-                    <?php else: ?>
+                    <?php elseif ($activeTab !== 'grade_requests'): ?>
                         <select name="role" class="form-select form-select-sm" style="width: auto;" onchange="this.form.submit()">
                             <option value="All" <?= $roleFilter === 'All' ? 'selected' : '' ?>>All Roles</option>
                             <option value="Student" <?= $roleFilter === 'Student' ? 'selected' : '' ?>>Students</option>
                             <option value="Faculty" <?= $roleFilter === 'Faculty' ? 'selected' : '' ?>>Faculty</option>
                         </select>
                     <?php endif; ?>
-                    <input type="text" name="search_user" class="form-control form-control-sm" style="width: 240px;"
-                           placeholder="<?= $activeTab === 'activity_log' ? 'Search Target, Action, or Details...' : 'Search User ID or Name...' ?>"
+                    <?php
+                        $searchPlaceholder = match ($activeTab) {
+                            'activity_log'   => 'Search Target, Action, or Details...',
+                            'grade_requests' => 'Search Student, Faculty, Course ID, or CRN...',
+                            default          => 'Search User ID or Name...',
+                        };
+                    ?>
+                    <input type="text" name="search_user" class="form-control form-control-sm" style="width: 260px;"
+                           placeholder="<?= htmlspecialchars($searchPlaceholder, ENT_QUOTES, 'UTF-8') ?>"
                            value="<?= htmlspecialchars($searchUser, ENT_QUOTES, 'UTF-8') ?>">
                     <button type="submit" class="btn btn-primary btn-sm">Filter</button>
                     <?php if ($searchUser !== '' || $statusFilter !== 'All' || $roleFilter !== 'All' || $entityFilter !== 'All'): ?>
@@ -558,6 +671,126 @@ function computeRequestDiffs(array $r): array {
                 </div>
             </div>
 
+        <?php elseif ($activeTab === 'grade_requests'): ?>
+            <!-- TAB 2: POST-DEADLINE FACULTY GRADE CHANGE REQUESTS -->
+            <div class="card shadow-sm border-0">
+                <div class="card-header bg-white py-3 d-flex flex-wrap justify-content-between align-items-center gap-2">
+                    <h5 class="mb-0 fw-bold">Faculty Post-Deadline Grade Change Requests</h5>
+                    <span class="badge bg-secondary"><?= count($gradeRequests) ?> Requests</span>
+                </div>
+                <div class="card-body p-0">
+                    <div class="table-responsive">
+                        <table class="table table-hover table-striped align-middle mb-0 small">
+                            <thead class="table-light">
+                                <tr>
+                                    <th>Req #</th>
+                                    <th>Faculty</th>
+                                    <th>Student</th>
+                                    <th>Course &amp; CRN</th>
+                                    <th>Grade Type</th>
+                                    <th>Grade Change (Old &rarr; Requested)</th>
+                                    <th>Faculty Reason</th>
+                                    <th>Status / Reviewer</th>
+                                    <th class="text-end pe-3" style="min-width: 230px;">Admin Decision</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                <?php if (empty($gradeRequests)): ?>
+                                    <tr>
+                                        <td colspan="9" class="text-center py-5 text-muted">
+                                            No grade change requests found matching your filter criteria.
+                                        </td>
+                                    </tr>
+                                <?php else: ?>
+                                    <?php foreach ($gradeRequests as $gr):
+                                        $facFullName = trim(($gr['Faculty_FName'] ?? '') . ' ' . ($gr['Faculty_LName'] ?? ''));
+                                        $stuFullName = trim(($gr['Student_FName'] ?? '') . ' ' . ($gr['Student_LName'] ?? ''));
+                                        $oldLabel = ($gr['Old_Grade'] !== null && trim((string)$gr['Old_Grade']) !== '') ? $gr['Old_Grade'] : 'Ungraded';
+                                        $gStatusBadge = match ($gr['Request_Status']) {
+                                            'Approved' => 'bg-success',
+                                            'Rejected' => 'bg-danger',
+                                            default    => 'bg-warning text-dark',
+                                        };
+                                        $approvePrompt = 'Approve Grade Request #' . (int)$gr['Request_ID'] . '? This will update ' . $stuFullName . '\'s ' . $gr['Grade_Type'] . ' grade to ' . $gr['Requested_Grade'] . ' and notify the student.';
+                                        $rejectPrompt  = 'Reject Grade Request #' . (int)$gr['Request_ID'] . '?';
+                                    ?>
+                                        <tr>
+                                            <td class="font-monospace fw-bold">#<?= (int)$gr['Request_ID'] ?></td>
+                                            <td>
+                                                <a href="../user_profile.php?user_id=<?= (int)$gr['Faculty_ID'] ?>" class="fw-bold text-dark text-decoration-none">
+                                                    <?= htmlspecialchars($facFullName, ENT_QUOTES, 'UTF-8') ?>
+                                                </a>
+                                                <div class="small text-secondary font-monospace">ID: <?= (int)$gr['Faculty_ID'] ?></div>
+                                            </td>
+                                            <td>
+                                                <a href="../user_profile.php?user_id=<?= (int)$gr['Student_ID'] ?>" class="fw-bold text-primary text-decoration-none">
+                                                    <?= htmlspecialchars($stuFullName, ENT_QUOTES, 'UTF-8') ?>
+                                                </a>
+                                                <div class="small text-secondary font-monospace">ID: <?= (int)$gr['Student_ID'] ?></div>
+                                            </td>
+                                            <td>
+                                                <div class="fw-semibold"><?= htmlspecialchars($gr['Course_ID'] . ' — ' . $gr['Course_Name'], ENT_QUOTES, 'UTF-8') ?></div>
+                                                <div class="small text-muted">
+                                                    CRN <?= (int)$gr['CRN'] ?> &bull; Sec <?= (int)$gr['Section_Number'] ?> &bull;
+                                                    <?= htmlspecialchars($gr['Semester_Name'] . ' ' . $gr['Semester_Year'], ENT_QUOTES, 'UTF-8') ?>
+                                                </div>
+                                            </td>
+                                            <td>
+                                                <span class="badge bg-light text-dark border"><?= htmlspecialchars($gr['Grade_Type'], ENT_QUOTES, 'UTF-8') ?></span>
+                                            </td>
+                                            <td>
+                                                <span class="diff-old"><?= htmlspecialchars($oldLabel, ENT_QUOTES, 'UTF-8') ?></span>
+                                                &rarr;
+                                                <span class="diff-new"><?= htmlspecialchars($gr['Requested_Grade'], ENT_QUOTES, 'UTF-8') ?></span>
+                                            </td>
+                                            <td><?= htmlspecialchars($gr['Request_Reason'], ENT_QUOTES, 'UTF-8') ?></td>
+                                            <td>
+                                                <span class="badge <?= $gStatusBadge ?>"><?= htmlspecialchars($gr['Request_Status'], ENT_QUOTES, 'UTF-8') ?></span>
+                                                <div class="small text-muted mt-1" style="font-size: 0.76rem;">
+                                                    Requested: <?= htmlspecialchars($gr['Requested_At'], ENT_QUOTES, 'UTF-8') ?>
+                                                    <?php if ($gr['Request_Status'] !== 'Pending'): ?>
+                                                        <br>By: <?= !empty($gr['Reviewer_FName']) ? htmlspecialchars($gr['Reviewer_FName'] . ' ' . $gr['Reviewer_LName'], ENT_QUOTES, 'UTF-8') : ('Admin #' . (int)$gr['Reviewed_By']) ?>
+                                                        <br>At: <?= htmlspecialchars($gr['Reviewed_At'] ?? '', ENT_QUOTES, 'UTF-8') ?>
+                                                        <?php if (!empty($gr['Admin_Notes'])): ?>
+                                                            <br><em>Note: <?= htmlspecialchars($gr['Admin_Notes'], ENT_QUOTES, 'UTF-8') ?></em>
+                                                        <?php endif; ?>
+                                                    <?php endif; ?>
+                                                </div>
+                                            </td>
+                                            <td class="text-end pe-3">
+                                                <?php if ($gr['Request_Status'] === 'Pending'): ?>
+                                                    <?php if ($canWrite): ?>
+                                                        <form action="manage_grade_requests_process.php" method="POST" class="d-flex flex-column gap-1 align-items-end">
+                                                            <input type="hidden" name="request_id" value="<?= (int)$gr['Request_ID'] ?>">
+                                                            <input type="text" name="admin_notes" class="form-control form-control-sm"
+                                                                   placeholder="Optional admin note..." maxlength="255" style="max-width: 220px;">
+                                                            <div class="d-flex gap-1 mt-1">
+                                                                <button type="submit" name="decision" value="approve" class="btn btn-success btn-sm fw-semibold"
+                                                                        onclick="return confirm(<?= htmlspecialchars(json_encode($approvePrompt), ENT_QUOTES, 'UTF-8') ?>);">
+                                                                    &#10003; Approve
+                                                                </button>
+                                                                <button type="submit" name="decision" value="reject" class="btn btn-outline-danger btn-sm"
+                                                                        onclick="return confirm(<?= htmlspecialchars(json_encode($rejectPrompt), ENT_QUOTES, 'UTF-8') ?>);">
+                                                                    &times; Reject
+                                                                </button>
+                                                            </div>
+                                                        </form>
+                                                    <?php else: ?>
+                                                        <span class="badge bg-light text-muted border">Level 2 Required</span>
+                                                    <?php endif; ?>
+                                                <?php else: ?>
+                                                    <span class="badge bg-light text-secondary border">Processed</span>
+                                                <?php endif; ?>
+                                            </td>
+                                        </tr>
+                                    <?php endforeach; ?>
+                                <?php endif; ?>
+                            </tbody>
+                        </table>
+                    </div>
+                </div>
+            </div>
+
         <?php elseif ($activeTab === 'audit_log'): ?>
             <!-- TAB 2: USER_UPDATE_LOG AUDIT TRAIL -->
             <div class="card shadow-sm border-0">
@@ -649,9 +882,9 @@ function computeRequestDiffs(array $r): array {
                                 <?php else: ?>
                                     <?php foreach ($activityLogs as $act):
                                         $actionBadge = match ($act['Action_Type'] ?? '') {
-                                            'Create', 'Approve', 'Apply', 'Assign' => 'bg-success',
+                                            'Create', 'Approve', 'Apply', 'Assign', 'Add', 'Add Roster Member', 'Add Manager' => 'bg-success',
                                             'Update' => 'bg-primary',
-                                            'Delete', 'Reject', 'Remove', 'Unassign' => 'bg-danger',
+                                            'Delete', 'Reject', 'Remove', 'Unassign', 'Drop', 'Cancel', 'Remove Roster Member', 'Remove Manager' => 'bg-danger',
                                             default => 'bg-secondary',
                                         };
                                         $entityName = $act['Target_Entity'] ?? '';

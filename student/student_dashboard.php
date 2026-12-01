@@ -18,7 +18,7 @@ require_once __DIR__ . '/../includes/schedule_helpers.php';
 require_once __DIR__ . '/../includes/enrollment_helpers.php';
 
 // 1. Enforce failed prerequisites, fetch enrollment notices, and initialize CSRF
-$notices = checkAndEnforceFailedPrerequisites($conn, $student_id);
+checkAndEnforceFailedPrerequisites($conn, $student_id);
 $enrollmentNotices = getUnreadStudentEnrollmentNotices($conn, $student_id);
 $noticeCsrfToken = getCsrfToken('student_notice_csrf');
 
@@ -138,7 +138,10 @@ function formatSemDate(?string $d): string {
                             $badgeLabel = 'Added by Admin';
                         } elseif ($act === 'Dropped') {
                             $badgeClass = 'bg-danger';
-                            $badgeLabel = 'Dropped by Admin';
+                            $badgeLabel = empty($en['Admin_ID']) ? 'Auto-Dropped (Prereq)' : 'Dropped by Admin';
+                        } elseif ($act === 'Grade Changed') {
+                            $badgeClass = 'bg-primary';
+                            $badgeLabel = 'Grade Updated';
                         } else {
                             $badgeClass = 'bg-warning text-dark';
                             $badgeLabel = 'Section Cancelled';
@@ -170,20 +173,6 @@ function formatSemDate(?string $d): string {
                                 <button type="submit" class="btn btn-sm btn-outline-secondary">Dismiss</button>
                             </form>
                         </li>
-                    <?php endforeach; ?>
-                </ul>
-            </div>
-        <?php endif; ?>
-
-        <!-- Prerequisite Auto-Drop Enforcement Banner -->
-        <?php if (!empty($notices)): ?>
-            <div class="alert alert-danger border-2 p-3 mb-4 shadow-sm" role="alert">
-                <h5 class="alert-heading fw-bold mb-2">
-                    <i class="bi bi-exclamation-triangle-fill me-2"></i>Prerequisite Enforcement Notice
-                </h5>
-                <ul class="mb-0">
-                    <?php foreach ($notices as $notice): ?>
-                        <li><?= htmlspecialchars($notice, ENT_QUOTES, 'UTF-8') ?></li>
                     <?php endforeach; ?>
                 </ul>
             </div>
@@ -505,7 +494,7 @@ function formatSemDate(?string $d): string {
                             <span class="badge text-bg-dark">Progress</span>
                         </div>
                         <p class="card-text text-secondary small flex-grow-1">
-                            Track your 120-credit progress bar, departmental curriculum groupings, completed prerequisites, and elective credits.
+                            Track your graduation credit progress bar, departmental curriculum groupings, completed prerequisites, and elective credits.
                         </p>
                         <a href="degree_audit.php" class="btn btn-outline-dark btn-sm mt-2">
                             View Degree Audit &rarr;

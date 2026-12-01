@@ -134,7 +134,7 @@ try {
 
         $conn->commit();
         $inTransaction = false;
-        $_SESSION['success_message'] = "Successfully declared " . htmlspecialchars($major['Major_Name']) . "!";
+        $_SESSION['success_message'] = "Successfully declared " . $major['Major_Name'] . "!";
         header("Location: majors_minors.php");
         exit;
 
@@ -207,7 +207,7 @@ try {
         $curStmt->close();
 
         // Lock target minor
-        $minStmt = $conn->prepare("SELECT Minor_ID, Minor_Name FROM MINORS WHERE Minor_ID = ? FOR UPDATE");
+        $minStmt = $conn->prepare("SELECT Minor_ID, Minor_Name, Program_Level FROM MINORS WHERE Minor_ID = ? FOR UPDATE");
         $minStmt->bind_param("i", $minor_id);
         $minStmt->execute();
         $minor = $minStmt->get_result()->fetch_assoc();
@@ -215,6 +215,9 @@ try {
 
         if (!$minor) {
             throw new Exception("The selected minor does not exist.");
+        }
+        if (strcasecmp((string)($minor['Program_Level'] ?? ''), 'Undergraduate') !== 0) {
+            throw new Exception("Only Undergraduate-level minors may be declared.");
         }
 
         $insStmt = $conn->prepare("INSERT INTO STUDENT_MINORS (Minor_ID, Student_ID) VALUES (?, ?)");
@@ -226,7 +229,7 @@ try {
 
         $conn->commit();
         $inTransaction = false;
-        $_SESSION['success_message'] = "Successfully declared " . htmlspecialchars($minor['Minor_Name']) . "!";
+        $_SESSION['success_message'] = "Successfully declared " . $minor['Minor_Name'] . "!";
         header("Location: majors_minors.php");
         exit;
 

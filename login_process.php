@@ -83,6 +83,7 @@ if ($_SERVER["REQUEST_METHOD"] == "POST") {
                     $lockStmt->execute();
                     $lockStmt->close();
 
+                    $_SESSION['reset_email'] = $email;
                     require_once 'email_functions.php';
                     sendPasswordResetCode($conn, $email);
 
@@ -109,3 +110,6 @@ if ($_SERVER["REQUEST_METHOD"] == "POST") {
         exit;
     }
 }
+
+header("Location: login.php");
+exit;

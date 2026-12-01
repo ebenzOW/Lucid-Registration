@@ -12,6 +12,8 @@ require_once __DIR__ . '/../includes/ui_helpers.php';
 require_once __DIR__ . '/../includes/faculty_helpers.php';
 
 $advisees = getFacultyAdvisees($conn, $faculty_id);
+$facultyProfile = getFacultyProfile($conn, $faculty_id);
+$isPartTimeFaculty = (stripos((string)($facultyProfile['Faculty_Type'] ?? ''), 'Part') !== false);
 ?>
 <!DOCTYPE html>
 <html lang="en">
@@ -39,9 +41,9 @@ $advisees = getFacultyAdvisees($conn, $faculty_id);
             <div class="card-header bg-white py-3 d-flex justify-content-between align-items-center">
                 <div>
                     <h5 class="mb-0 fw-bold">Assigned Academic Advisees</h5>
-                    <small class="text-muted">Formal Advisees (Policy Cap: 15 Students)</small>
+                    <small class="text-muted"><?= $isPartTimeFaculty ? 'Formal advising applies to Full-Time faculty only' : 'Formal Advisees (Policy Cap: 15 Students)' ?></small>
                 </div>
-                <span class="badge bg-secondary fs-6"><?= count($advisees) ?> / 15 Assigned</span>
+                <span class="badge bg-secondary fs-6"><?= $isPartTimeFaculty ? 'N/A (Part-Time)' : (count($advisees) . ' / 15 Assigned') ?></span>
             </div>
             <div class="card-body p-0">
                 <?php if (empty($advisees)): ?>

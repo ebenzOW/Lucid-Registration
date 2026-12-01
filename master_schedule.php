@@ -47,21 +47,22 @@ $filterSection    = (isset($_GET['section']) && trim($_GET['section']) !== '') ?
 $filterTimeSlot   = isset($_GET['time_slot_id']) ? filter_var($_GET['time_slot_id'], FILTER_VALIDATE_INT) : null;
 $filterInstructor = isset($_GET['instructor']) ? trim($_GET['instructor']) : '';
 $filterRoom       = isset($_GET['room']) ? trim($_GET['room']) : '';
-$filterCredits    = isset($_GET['credits']) ? (trim($_GET['credits']) !== '' ? filter_var($_GET['credits'], FILTER_VALIDATE_INT) : '') : '';
-$filterOpenOnly   = (!$is_past_sem && !empty($_GET['open_only']));
+$filterCredits         = isset($_GET['credits']) ? (trim($_GET['credits']) !== '' ? filter_var($_GET['credits'], FILTER_VALIDATE_INT) : '') : '';
+$filterMinOpenSeatsRaw = (!$is_past_sem && isset($_GET['min_open_seats'])) ? trim((string)$_GET['min_open_seats']) : '';
+$filterMinOpenSeats    = ($filterMinOpenSeatsRaw !== '' && filter_var($filterMinOpenSeatsRaw, FILTER_VALIDATE_INT) !== false && (int)$filterMinOpenSeatsRaw >= 0) ? (int)$filterMinOpenSeatsRaw : '';
 
 $searchFilters = [
-    'semester_id'  => $selected_sem_id,
-    'crn'          => $filterCrn,
-    'dept'         => $filterDept,
-    'course_type'  => $filterCourseType,
-    'search'       => $filterSearch,
-    'section'      => $filterSection,
-    'time_slot_id' => $filterTimeSlot,
-    'instructor'   => $filterInstructor,
-    'room'         => $filterRoom,
-    'credits'      => ($filterCredits !== '' ? $filterCredits : null),
-    'open_only'    => $filterOpenOnly,
+    'semester_id'    => $selected_sem_id,
+    'crn'            => $filterCrn,
+    'dept'           => $filterDept,
+    'course_type'    => $filterCourseType,
+    'search'         => $filterSearch,
+    'section'        => $filterSection,
+    'time_slot_id'   => $filterTimeSlot,
+    'instructor'     => $filterInstructor,
+    'room'           => $filterRoom,
+    'credits'        => ($filterCredits !== '' ? $filterCredits : null),
+    'min_open_seats' => ($filterMinOpenSeats !== '' ? $filterMinOpenSeats : null),
 ];
 
 // 5. Query Master Schedule Results
@@ -71,7 +72,7 @@ $totalResults = count($sections);
 $hasActiveFilters = (
     $filterCrn || $filterDept || $filterCourseType !== '' || $filterSearch !== '' ||
     $filterSection !== null || $filterTimeSlot || $filterInstructor !== '' ||
-    $filterRoom !== '' || $filterCredits !== '' || $filterOpenOnly
+    $filterRoom !== '' || $filterCredits !== '' || ($filterMinOpenSeats !== '' && $filterMinOpenSeats > 0)
 );
 ?>
 <!DOCTYPE html>
@@ -93,7 +94,7 @@ $hasActiveFilters = (
                 <span class="navbar-toggler-icon"></span>
             </button>
             <div class="collapse navbar-collapse" id="publicNav">
-                <ul class="navbar-nav ms-auto mb-2 mb-lg-0">
+                <ul class="navbar-nav ms-auto mb-2 mb-lg-0 align-items-lg-center">
                     <li class="nav-item">
                         <a class="nav-link" href="index.html">Home</a>
                     </li>
@@ -104,7 +105,7 @@ $hasActiveFilters = (
                         <a class="nav-link active" aria-current="page" href="master_schedule.php">Master Schedule</a>
                     </li>
                     <li class="nav-item">
-                        <a class="nav-link btn btn-outline-light btn-sm ms-lg-2 px-3 text-white" href="login.php">Login</a>
+                        <a class="btn btn-outline-light btn-sm ms-lg-2 px-3" href="login.php">Login</a>
                     </li>
                 </ul>
             </div>
@@ -210,17 +211,17 @@ $hasActiveFilters = (
                                 <option value="2" <?= $filterCredits === 2 ? 'selected' : '' ?>>2 Credits</option>
                                 <option value="3" <?= $filterCredits === 3 ? 'selected' : '' ?>>3 Credits</option>
                                 <option value="4" <?= $filterCredits === 4 ? 'selected' : '' ?>>4 Credits</option>
+                                <option value="5" <?= $filterCredits === 5 ? 'selected' : '' ?>>5 Credits</option>
+                                <option value="6" <?= $filterCredits === 6 ? 'selected' : '' ?>>6 Credits</option>
                             </select>
                         </div>
 
                         <div class="col-12 d-flex flex-wrap justify-content-between align-items-center pt-2 border-top">
                             <div>
                                 <?php if (!$is_past_sem): ?>
-                                    <div class="form-check">
-                                        <input class="form-check-input" type="checkbox" name="open_only" value="1" id="filter-open-only" <?= $filterOpenOnly ? 'checked' : '' ?>>
-                                        <label class="form-check-label small fw-bold" for="filter-open-only">
-                                            Show only sections with open seats available
-                                        </label>
+                                    <div class="d-flex align-items-center gap-2">
+                                        <label for="filter-min-open-seats" class="form-label small fw-bold mb-0 text-nowrap">Min Open Seats</label>
+                                        <input type="number" name="min_open_seats" id="filter-min-open-seats" min="0" class="form-control form-control-sm" style="max-width: 110px;" placeholder="Any" value="<?= htmlspecialchars((string)$filterMinOpenSeats, ENT_QUOTES, 'UTF-8') ?>">
                                     </div>
                                 <?php endif; ?>
                             </div>

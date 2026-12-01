@@ -28,23 +28,38 @@ function sendPasswordResetCode(mysqli $conn, string $email): bool {
     $resetStmt->close();
 
     // 3. Dispatch code via PHPMailer
-    $mailConfig = require 'email_config.php';
-    require_once 'vendor/autoload.php';
+    $configPath = __DIR__ . '/email_config.php';
+    if (!file_exists($configPath)) {
+        return false;
+    }
+
+    $mailConfig = require $configPath;
+    if (!is_array($mailConfig) || empty($mailConfig['smtp_user']) || empty($mailConfig['smtp_pass'])) {
+        return false;
+    }
+
+    $autoloadPath = __DIR__ . '/vendor/autoload.php';
+    if (!file_exists($autoloadPath)) {
+        return false;
+    }
+    require_once $autoloadPath;
 
     $mail = new PHPMailer(true);
     try {
         $mail->isSMTP();
-        $mail->Host       = $mailConfig['smtp_host'];
+        $mail->Host       = (string)($mailConfig['smtp_host'] ?? '');
         $mail->SMTPAuth   = true;
-        $mail->Username   = $mailConfig['smtp_user'];
-        $mail->Password   = $mailConfig['smtp_pass'];
-        $port = (int)$mailConfig['smtp_port'];
+        $mail->Username   = (string)$mailConfig['smtp_user'];
+        $mail->Password   = (string)$mailConfig['smtp_pass'];
+        $port = (int)($mailConfig['smtp_port'] ?? 465);
         $mail->Port       = $port;
         $mail->SMTPSecure = ($port === 587) ? PHPMailer::ENCRYPTION_STARTTLS : PHPMailer::ENCRYPTION_SMTPS;
-
+        $mail->Timeout    = 5;
         $mail->SMTPDebug  = 0;
 
-        $mail->setFrom($mailConfig['from_email'], $mailConfig['from_name']);
+        $fromEmail = (string)($mailConfig['from_email'] ?? $mailConfig['smtp_user']);
+        $fromName  = (string)($mailConfig['from_name'] ?? 'Lucid University');
+        $mail->setFrom($fromEmail, $fromName);
         $mail->addAddress($email);
         $mail->Subject = 'Lucid University - Password Reset Code';
         $mail->Body    = "Your verification code is: $secureNumber\n\n";
@@ -53,8 +68,79 @@ function sendPasswordResetCode(mysqli $conn, string $email): bool {
         // Stash email in session for reset_password.php
         $_SESSION['reset_email'] = $email;
         return true;
-    } catch (Exception $e) {
-        error_log("Mailer Error: " . $mail->ErrorInfo);
+    } catch (\Throwable $e) {
+        error_log("Password Reset Mailer Error ({$email}): " . ($mail->ErrorInfo ?: $e->getMessage()));
+        return false;
+    }
+}
+
+/**
+ * Dispatch a plain-text cancellation notice email to a student when an upcoming section is cancelled.
+ */
+function sendSectionCancelledEmail(string $toEmail, string $studentName, array $sectionInfo, string $reason): bool {
+    $toEmail = trim($toEmail);
+    if ($toEmail === '' || !filter_var($toEmail, FILTER_VALIDATE_EMAIL)) {
+        return false;
+    }
+
+    $configPath = __DIR__ . '/email_config.php';
+    if (!file_exists($configPath)) {
+        return false;
+    }
+
+    $mailConfig = require $configPath;
+    if (!is_array($mailConfig) || empty($mailConfig['smtp_user']) || empty($mailConfig['smtp_pass'])) {
+        return false;
+    }
+
+    $autoloadPath = __DIR__ . '/vendor/autoload.php';
+    if (!file_exists($autoloadPath)) {
+        return false;
+    }
+    require_once $autoloadPath;
+
+    $crn = (int)($sectionInfo['CRN'] ?? 0);
+    $courseId = trim((string)($sectionInfo['Course_ID'] ?? ''));
+    $courseName = trim((string)($sectionInfo['Course_Name'] ?? ''));
+    $sectionNum = (string)($sectionInfo['Section_Number'] ?? '');
+    $semesterLabel = trim((string)($sectionInfo['Semester_Label'] ?? (($sectionInfo['Semester_Name'] ?? '') . ' ' . ($sectionInfo['Semester_Year'] ?? ''))));
+
+    $mail = new PHPMailer(true);
+    try {
+        $mail->isSMTP();
+        $mail->Host       = (string)($mailConfig['smtp_host'] ?? '');
+        $mail->SMTPAuth   = true;
+        $mail->Username   = (string)$mailConfig['smtp_user'];
+        $mail->Password   = (string)$mailConfig['smtp_pass'];
+        $port = (int)($mailConfig['smtp_port'] ?? 465);
+        $mail->Port       = $port;
+        $mail->SMTPSecure = ($port === 587) ? PHPMailer::ENCRYPTION_STARTTLS : PHPMailer::ENCRYPTION_SMTPS;
+        $mail->Timeout    = 5;
+        $mail->SMTPDebug  = 0;
+
+        $fromEmail = (string)($mailConfig['from_email'] ?? $mailConfig['smtp_user']);
+        $fromName  = (string)($mailConfig['from_name'] ?? 'Lucid University');
+        $mail->setFrom($fromEmail, $fromName);
+        $mail->addAddress($toEmail, $studentName);
+
+        $mail->isHTML(false);
+        $mail->Subject = "Lucid University - Course Section Cancelled (CRN {$crn})";
+        $mail->Body =
+            "Hello {$studentName},\n\n"
+            . "Please be advised that the following upcoming course section has been cancelled:\n\n"
+            . "Course: {$courseId} - {$courseName}\n"
+            . "Section: {$sectionNum}\n"
+            . "CRN: {$crn}\n"
+            . "Semester: {$semesterLabel}\n"
+            . "Reason: {$reason}\n\n"
+            . "Please log in to the Lucid University portal to review your schedule and register for an alternate section.\n\n"
+            . "Regards,\n"
+            . "Lucid University Office of the Registrar\n";
+
+        $mail->send();
+        return true;
+    } catch (\Throwable $e) {
+        error_log("Section Cancelled Mailer Error (CRN {$crn}, {$toEmail}): " . ($mail->ErrorInfo ?: $e->getMessage()));
         return false;
     }
 }

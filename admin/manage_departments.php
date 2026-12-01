@@ -29,7 +29,7 @@ $errorMessage = null;
 try {
     //Fetch departments and their academic program counts.
     $deptStmt = $conn->prepare("
-        SELECT d.Department_ID, d.Department_Name, d.Department_Email,
+        SELECT d.Department_ID, d.Department_Name, d.Course_Prefix, d.Department_Email,
                d.Department_Phone, d.Office_ID, d.Chair_ID,
                (SELECT COUNT(*) FROM MAJORS m WHERE m.Department_ID = d.Department_ID) AS Major_Count,
                (SELECT COUNT(*) FROM MINORS n WHERE n.Department_ID = d.Department_ID) AS Minor_Count,
@@ -134,7 +134,10 @@ try {
                                         <?= escapeHtml($department['Department_Name']) ?>
                                     </a>
                                 </h2>
-                                <div class="small text-secondary mb-1">Department ID: <?= (int)$department['Department_ID'] ?></div>
+                                <div class="small text-secondary mb-1">
+                                    <span class="badge bg-primary-subtle text-primary border border-primary-subtle me-1">Prefix: <?= escapeHtml($department['Course_Prefix']) ?></span>
+                                    Department ID: <?= (int)$department['Department_ID'] ?>
+                                </div>
                                 <div class="small text-secondary mb-3">
                                     <?= (int)$department['Major_Count'] ?> majors &middot;
                                     <?= (int)$department['Minor_Count'] ?> minors &middot;
@@ -149,6 +152,8 @@ try {
                                                 data-action="update"
                                                 data-department-id="<?= (int)$department['Department_ID'] ?>"
                                                 data-name="<?= escapeHtml($department['Department_Name']) ?>"
+                                                data-course-prefix="<?= escapeHtml($department['Course_Prefix']) ?>"
+                                                data-course-count="<?= (int)$department['Course_Count'] ?>"
                                                 data-email="<?= escapeHtml($department['Department_Email']) ?>"
                                                 data-phone="<?= escapeHtml($department['Department_Phone']) ?>"
                                                 data-office-id="<?= escapeHtml($department['Office_ID']) ?>"
@@ -177,14 +182,19 @@ try {
                         </div>
                         <div class="modal-body p-4">
                             <div class="row g-3">
-                                <div class="col-md-4">
+                                <div class="col-md-3">
                                     <label for="department-id" class="form-label">Department ID <span class="text-danger">*</span></label>
                                     <input type="number" id="department-id" name="department_id" class="form-control" min="1" max="2147483647" required>
                                     <div class="form-text">IDs cannot be changed after creation.</div>
                                 </div>
-                                <div class="col-md-8">
+                                <div class="col-md-6">
                                     <label for="department-name" class="form-label">Department Name <span class="text-danger">*</span></label>
                                     <input id="department-name" name="department_name" class="form-control" maxlength="100" required>
+                                </div>
+                                <div class="col-md-3">
+                                    <label for="department-course-prefix" class="form-label">Course Prefix <span class="text-danger">*</span></label>
+                                    <input id="department-course-prefix" name="course_prefix" class="form-control text-uppercase" maxlength="5" pattern="[A-Za-z]{2,5}" placeholder="e.g. CS" required>
+                                    <div id="department-prefix-help" class="form-text">2–5 uppercase letters (e.g. CS, MATH).</div>
                                 </div>
                                 <div class="col-md-6">
                                     <label for="department-email" class="form-label">Email <span class="text-danger">*</span></label>
@@ -320,16 +330,27 @@ try {
                 document.getElementById('departmentFormTitle').textContent = isEdit ? 'Edit Department' : 'Create Department';
                 document.getElementById('department-save').textContent = isEdit ? 'Save Changes' : 'Create Department';
 
+                const prefixInput = document.getElementById('department-course-prefix');
+                const prefixHelp = document.getElementById('department-prefix-help');
+
                 if (isEdit) {
                     const deptId = button.dataset.departmentId;
+                    const courseCount = parseInt(button.dataset.courseCount || '0', 10);
                     document.getElementById('department-id').value = deptId;
                     document.getElementById('department-name').value = button.dataset.name;
+                    prefixInput.value = button.dataset.coursePrefix || '';
+                    prefixInput.readOnly = (courseCount > 0);
+                    prefixHelp.textContent = (courseCount > 0)
+                        ? 'Locked because this department already has courses using this prefix.'
+                        : '2–5 uppercase letters (e.g. CS, MATH).';
                     document.getElementById('department-email').value = button.dataset.email;
                     document.getElementById('department-phone').value = button.dataset.phone;
                     updateOfficeSelect(deptId);
                     document.getElementById('department-office').value = button.dataset.officeId || '';
                     populateChairSelect(deptId, button.dataset.chairId);
                 } else {
+                    prefixInput.readOnly = false;
+                    prefixHelp.textContent = '2–5 uppercase letters (e.g. CS, MATH).';
                     updateOfficeSelect(null);
                     populateChairSelect(null, '');
                 }

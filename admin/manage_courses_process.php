@@ -21,6 +21,34 @@ if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
 $action = $_POST['action'] ?? '';
 $inTransaction = false;
 
+/**
+ * Count active/historical references to a catalog course across schedule, history, requirements, and prerequisites.
+ */
+function getCourseUsageCounts(mysqli $conn, string $courseId): array {
+    $stmt = $conn->prepare("
+        SELECT
+            (SELECT COUNT(*) FROM COURSE_SECTIONS WHERE Course_ID = ?) AS sections,
+            (SELECT COUNT(*) FROM STUDENT_HISTORY WHERE Course_ID = ?) AS student_history,
+            (SELECT COUNT(*) FROM FACULTY_HISTORY WHERE Course_ID = ?) AS faculty_history,
+            (SELECT COUNT(*) FROM MAJOR_REQUIREMENTS WHERE Course_ID = ?) AS major_req,
+            (SELECT COUNT(*) FROM MINOR_REQUIREMENTS WHERE Course_ID = ?) AS minor_req,
+            (SELECT COUNT(*) FROM COURSE_PREREQUISITE WHERE Prerequisite_Course_ID = ?) AS dependent_prereq
+    ");
+    $stmt->bind_param("ssssss", $courseId, $courseId, $courseId, $courseId, $courseId, $courseId);
+    $stmt->execute();
+    $row = $stmt->get_result()->fetch_assoc();
+    $stmt->close();
+
+    return [
+        'sections'         => (int)($row['sections'] ?? 0),
+        'student_history'  => (int)($row['student_history'] ?? 0),
+        'faculty_history'  => (int)($row['faculty_history'] ?? 0),
+        'major_req'        => (int)($row['major_req'] ?? 0),
+        'minor_req'        => (int)($row['minor_req'] ?? 0),
+        'dependent_prereq' => (int)($row['dependent_prereq'] ?? 0),
+    ];
+}
+
 try {
     // Enforce Security Level >= 2
     requireAdminWriteAccess();
@@ -29,7 +57,7 @@ try {
     $inTransaction = true;
 
     if ($action === 'create_course') {
-        $course_id          = strtoupper(trim($_POST['course_id'] ?? ''));
+        $course_number      = filter_var($_POST['course_number'] ?? null, FILTER_VALIDATE_INT);
         $course_name        = trim($_POST['course_name'] ?? '');
         $course_type        = trim($_POST['course_type'] ?? '');
         $course_credits     = filter_var($_POST['course_credits'] ?? null, FILTER_VALIDATE_INT);
@@ -38,16 +66,22 @@ try {
         $prerequisite_ids   = $_POST['prerequisite_ids'] ?? [];
 
         // 1. Validation
-        if (empty($course_id) || strlen($course_id) > 15 || !preg_match('/^[A-Z0-9]+$/', $course_id)) {
-            throw new Exception("Course ID must be alphanumeric and up to 15 characters (e.g. CS101, MA150).");
-        }
-
         if (empty($course_name) || strlen($course_name) > 100) {
             throw new Exception("Course Name is required and must not exceed 100 characters.");
         }
 
         if (!in_array($course_type, ['Undergraduate', 'Graduate'], true)) {
             throw new Exception("Course Type must be either Undergraduate or Graduate.");
+        }
+
+        if ($course_type === 'Undergraduate') {
+            if ($course_number === false || $course_number === null || $course_number < 100 || $course_number > 499) {
+                throw new Exception("Undergraduate course numbers must be a 3-digit integer between 100 and 499.");
+            }
+        } else {
+            if ($course_number === false || $course_number === null || $course_number < 500 || $course_number > 999) {
+                throw new Exception("Graduate course numbers must be a 3-digit integer between 500 and 999.");
+            }
         }
 
         if (!$course_credits || $course_credits < 1 || $course_credits > 6) {
@@ -58,8 +92,8 @@ try {
             throw new Exception("Please select a valid Department.");
         }
 
-        // Verify department exists
-        $dStmt = $conn->prepare("SELECT Department_ID FROM DEPARTMENT WHERE Department_ID = ?");
+        // Lock department and construct Course_ID strictly server-side from Course_Prefix + 3-digit number
+        $dStmt = $conn->prepare("SELECT Department_ID, Course_Prefix FROM DEPARTMENT WHERE Department_ID = ? FOR UPDATE");
         $dStmt->bind_param("i", $department_id);
         $dStmt->execute();
         $deptFound = $dStmt->get_result()->fetch_assoc();
@@ -68,8 +102,18 @@ try {
             throw new Exception("The selected Department does not exist.");
         }
 
+        $deptPrefix = strtoupper(trim((string)($deptFound['Course_Prefix'] ?? '')));
+        if (!preg_match('/^[A-Z]{2,5}$/', $deptPrefix)) {
+            throw new Exception("The selected Department does not have a valid Course Prefix configured.");
+        }
+
+        $course_id = $deptPrefix . $course_number;
+        if (strlen($course_id) > 15) {
+            throw new Exception("Generated Course ID '{$course_id}' exceeds maximum length.");
+        }
+
         // Verify Course_ID uniqueness
-        $chkStmt = $conn->prepare("SELECT Course_ID FROM COURSES WHERE Course_ID = ?");
+        $chkStmt = $conn->prepare("SELECT Course_ID FROM COURSES WHERE Course_ID = ? FOR UPDATE");
         $chkStmt->bind_param("s", $course_id);
         $chkStmt->execute();
         $exists = $chkStmt->get_result()->fetch_assoc();
@@ -79,36 +123,7 @@ try {
         }
 
         // 2. Prerequisite validations
-        $cleanPrereqs = [];
-        if (is_array($prerequisite_ids)) {
-            foreach ($prerequisite_ids as $pidRaw) {
-                $pid = strtoupper(trim($pidRaw));
-                if (empty($pid)) continue;
-
-                // Check self-prerequisite
-                if ($pid === $course_id) {
-                    throw new Exception("A course cannot have itself as a prerequisite.");
-                }
-
-                // Check prerequisite existence and course type
-                $chkP = $conn->prepare("SELECT Course_ID, Course_Type FROM COURSES WHERE Course_ID = ?");
-                $chkP->bind_param("s", $pid);
-                $chkP->execute();
-                $pRow = $chkP->get_result()->fetch_assoc();
-                $chkP->close();
-
-                if (!$pRow) {
-                    throw new Exception("Prerequisite course '{$pid}' was not found in the catalog.");
-                }
-
-                if ($course_type === 'Undergraduate' && $pRow['Course_Type'] === 'Graduate') {
-                    throw new Exception("An Undergraduate course cannot require a Graduate prerequisite course ({$pid}).");
-                }
-
-                $cleanPrereqs[] = $pid;
-            }
-        }
-        $cleanPrereqs = array_unique($cleanPrereqs);
+        $cleanPrereqs = validateCoursePrerequisites($conn, $course_id, $course_type, $course_number, $prerequisite_ids, false);
 
         // 3. Insert Course
         $ins = $conn->prepare("
@@ -145,9 +160,7 @@ try {
     } elseif ($action === 'update_course') {
         $course_id          = strtoupper(trim($_POST['course_id'] ?? ''));
         $course_name        = trim($_POST['course_name'] ?? '');
-        $course_type        = trim($_POST['course_type'] ?? '');
         $course_credits     = filter_var($_POST['course_credits'] ?? null, FILTER_VALIDATE_INT);
-        $department_id      = filter_var($_POST['department_id'] ?? null, FILTER_VALIDATE_INT);
         $course_description = trim($_POST['course_description'] ?? '');
         $prerequisite_ids   = $_POST['prerequisite_ids'] ?? [];
 
@@ -155,8 +168,8 @@ try {
             throw new Exception("Invalid Course ID provided for update.");
         }
 
-        // Verify course exists
-        $verStmt = $conn->prepare("SELECT Course_ID FROM COURSES WHERE Course_ID = ? FOR UPDATE");
+        // Lock existing course row; Department_ID and Course_Type remain immutable
+        $verStmt = $conn->prepare("SELECT Course_ID, Course_Type, Course_Credits, Department_ID FROM COURSES WHERE Course_ID = ? FOR UPDATE");
         $verStmt->bind_param("s", $course_id);
         $verStmt->execute();
         $courseFound = $verStmt->get_result()->fetch_assoc();
@@ -165,106 +178,97 @@ try {
             throw new Exception("Course '{$course_id}' was not found in the course catalog.");
         }
 
-        // Validate inputs
+        $course_type     = (string)$courseFound['Course_Type'];
+        $existingCredits = (int)$courseFound['Course_Credits'];
+        $department_id   = (int)$courseFound['Department_ID'];
+        $currentCourseNum = extractCourseNumber($course_id);
+
+        // Validate mutable inputs
         if (empty($course_name) || strlen($course_name) > 100) {
             throw new Exception("Course Name is required and must not exceed 100 characters.");
         }
 
-        if (!in_array($course_type, ['Undergraduate', 'Graduate'], true)) {
-            throw new Exception("Course Type must be either Undergraduate or Graduate.");
-        }
+        $usage = getCourseUsageCounts($conn, $course_id);
+        $isCourseInUse = (
+            $usage['sections']
+            + $usage['student_history']
+            + $usage['faculty_history']
+            + $usage['major_req']
+            + $usage['minor_req']
+        ) > 0;
 
-        if (!$course_credits || $course_credits < 1 || $course_credits > 6) {
-            throw new Exception("Course Credits must be between 1 and 6.");
-        }
-
-        if (!$department_id || $department_id <= 0) {
-            throw new Exception("Please select a valid Department.");
-        }
-
-        $dStmt = $conn->prepare("SELECT Department_ID FROM DEPARTMENT WHERE Department_ID = ?");
-        $dStmt->bind_param("i", $department_id);
-        $dStmt->execute();
-        $deptFound = $dStmt->get_result()->fetch_assoc();
-        $dStmt->close();
-        if (!$deptFound) {
-            throw new Exception("The selected Department does not exist.");
-        }
-
-        // Prerequisite validations
-        $cleanPrereqs = [];
-        if (is_array($prerequisite_ids)) {
-            foreach ($prerequisite_ids as $pidRaw) {
-                $pid = strtoupper(trim($pidRaw));
-                if (empty($pid)) continue;
-
-                // Check self-prerequisite
-                if ($pid === $course_id) {
-                    throw new Exception("A course cannot have itself as a prerequisite.");
-                }
-
-                // Check prerequisite existence and course type
-                $chkP = $conn->prepare("SELECT Course_ID, Course_Type FROM COURSES WHERE Course_ID = ?");
-                $chkP->bind_param("s", $pid);
-                $chkP->execute();
-                $pRow = $chkP->get_result()->fetch_assoc();
-                $chkP->close();
-
-                if (!$pRow) {
-                    throw new Exception("Prerequisite course '{$pid}' was not found in the catalog.");
-                }
-
-                if ($course_type === 'Undergraduate' && $pRow['Course_Type'] === 'Graduate') {
-                    throw new Exception("An Undergraduate course cannot require a Graduate prerequisite course ({$pid}).");
-                }
-
-                // Check circular prerequisite using iterative BFS (direct and transitive)
-                if (hasPrerequisiteCycle($conn, $course_id, $pid)) {
-                    throw new Exception("Prerequisite dependency cycle detected: adding '{$pid}' would create a circular dependency involving '{$course_id}'.");
-                }
-
-                $cleanPrereqs[] = $pid;
+        if ($isCourseInUse) {
+            if ($course_credits === false || $course_credits === null || (int)$course_credits !== $existingCredits) {
+                throw new Exception("Cannot modify credits for course '{$course_id}' because it has active or historical records.");
             }
-        }
-        $cleanPrereqs = array_unique($cleanPrereqs);
 
-        // Update Course
-        $upd = $conn->prepare("
-            UPDATE COURSES
-            SET Course_Type = ?, Course_Name = ?, Course_Description = ?, Course_Credits = ?, Department_ID = ?
-            WHERE Course_ID = ?
-        ");
-        $upd->bind_param("sssiis", $course_type, $course_name, $course_description, $course_credits, $department_id, $course_id);
-        $upd->execute();
-        $upd->close();
+            $upd = $conn->prepare("
+                UPDATE COURSES
+                SET Course_Name = ?, Course_Description = ?
+                WHERE Course_ID = ?
+            ");
+            $upd->bind_param("sss", $course_name, $course_description, $course_id);
+            $upd->execute();
+            $upd->close();
 
-        // Delete existing prerequisites for this course and re-insert
-        $delP = $conn->prepare("DELETE FROM COURSE_PREREQUISITE WHERE Course_ID = ?");
-        $delP->bind_param("s", $course_id);
-        $delP->execute();
-        $delP->close();
+            logAdminActivity(
+                $conn,
+                $admin_id,
+                'Course',
+                $course_id,
+                'Update',
+                "{$course_name} ({$course_type}, {$existingCredits} cr; name/description updated while credits & prereqs locked)"
+            );
 
-        if (!empty($cleanPrereqs)) {
-            $insP = $conn->prepare("INSERT INTO COURSE_PREREQUISITE (Prerequisite_Course_ID, Course_ID) VALUES (?, ?)");
-            foreach ($cleanPrereqs as $pid) {
-                $insP->bind_param("ss", $pid, $course_id);
-                $insP->execute();
+            $conn->commit();
+            $inTransaction = false;
+            $_SESSION['success_message'] = "Course {$course_id} name and description updated (credits and prerequisites remain locked due to existing records).";
+        } else {
+            if (!$course_credits || $course_credits < 1 || $course_credits > 6) {
+                throw new Exception("Course Credits must be between 1 and 6.");
             }
-            $insP->close();
+
+            // Prerequisite validations
+            $cleanPrereqs = validateCoursePrerequisites($conn, $course_id, $course_type, $currentCourseNum, $prerequisite_ids, true);
+
+            // Update mutable course attributes only (Department_ID & Course_Type remain immutable)
+            $upd = $conn->prepare("
+                UPDATE COURSES
+                SET Course_Name = ?, Course_Description = ?, Course_Credits = ?
+                WHERE Course_ID = ?
+            ");
+            $upd->bind_param("ssis", $course_name, $course_description, $course_credits, $course_id);
+            $upd->execute();
+            $upd->close();
+
+            // Delete existing prerequisites for this course and re-insert
+            $delP = $conn->prepare("DELETE FROM COURSE_PREREQUISITE WHERE Course_ID = ?");
+            $delP->bind_param("s", $course_id);
+            $delP->execute();
+            $delP->close();
+
+            if (!empty($cleanPrereqs)) {
+                $insP = $conn->prepare("INSERT INTO COURSE_PREREQUISITE (Prerequisite_Course_ID, Course_ID) VALUES (?, ?)");
+                foreach ($cleanPrereqs as $pid) {
+                    $insP->bind_param("ss", $pid, $course_id);
+                    $insP->execute();
+                }
+                $insP->close();
+            }
+
+            logAdminActivity(
+                $conn,
+                $admin_id,
+                'Course',
+                $course_id,
+                'Update',
+                "{$course_name} ({$course_type}, {$course_credits} cr, " . count($cleanPrereqs) . " prereq(s))"
+            );
+
+            $conn->commit();
+            $inTransaction = false;
+            $_SESSION['success_message'] = "Course {$course_id} was successfully updated with " . count($cleanPrereqs) . " prerequisite(s).";
         }
-
-        logAdminActivity(
-            $conn,
-            $admin_id,
-            'Course',
-            $course_id,
-            'Update',
-            "{$course_name} ({$course_type}, {$course_credits} cr, " . count($cleanPrereqs) . " prereq(s))"
-        );
-
-        $conn->commit();
-        $inTransaction = false;
-        $_SESSION['success_message'] = "Course {$course_id} was successfully updated with " . count($cleanPrereqs) . " prerequisite(s).";
 
     } elseif ($action === 'delete_course') {
         $course_id = strtoupper(trim($_POST['course_id'] ?? ''));
@@ -282,49 +286,30 @@ try {
             throw new Exception("Course '{$course_id}' was not found in the course catalog.");
         }
 
-        // 1. Check if referenced in COURSE_SECTIONS
-        $chkSec = $conn->prepare("SELECT COUNT(*) AS cnt FROM COURSE_SECTIONS WHERE Course_ID = ?");
-        $chkSec->bind_param("s", $course_id);
-        $chkSec->execute();
-        $secCount = (int)$chkSec->get_result()->fetch_assoc()['cnt'];
-        $chkSec->close();
-        if ($secCount > 0) {
-            throw new Exception("Cannot delete course '{$course_id}': {$secCount} active or historical course section(s) exist for this course in the master schedule.");
+        $usage = getCourseUsageCounts($conn, $course_id);
+
+        if ($usage['sections'] > 0) {
+            throw new Exception("Cannot delete course '{$course_id}': {$usage['sections']} active or historical course section(s) exist for this course in the master schedule.");
+        }
+        if ($usage['student_history'] > 0) {
+            throw new Exception("Cannot delete course '{$course_id}': {$usage['student_history']} student historical transcript grade record(s) reference this course.");
+        }
+        if ($usage['major_req'] > 0) {
+            throw new Exception("Cannot delete course '{$course_id}': It is currently configured as a graduation requirement for {$usage['major_req']} academic major(s).");
+        }
+        if ($usage['minor_req'] > 0) {
+            throw new Exception("Cannot delete course '{$course_id}': It is currently configured as a requirement for {$usage['minor_req']} academic minor(s).");
+        }
+        if ($usage['faculty_history'] > 0) {
+            throw new Exception("Cannot delete course '{$course_id}': {$usage['faculty_history']} faculty teaching history record(s) reference this course.");
+        }
+        if ($usage['dependent_prereq'] > 0) {
+            throw new Exception("Cannot delete course '{$course_id}': {$usage['dependent_prereq']} other course(s) require it as a prerequisite.");
         }
 
-        // 2. Check if referenced in STUDENT_HISTORY
-        $chkHist = $conn->prepare("SELECT COUNT(*) AS cnt FROM STUDENT_HISTORY WHERE Course_ID = ?");
-        $chkHist->bind_param("s", $course_id);
-        $chkHist->execute();
-        $histCount = (int)$chkHist->get_result()->fetch_assoc()['cnt'];
-        $chkHist->close();
-        if ($histCount > 0) {
-            throw new Exception("Cannot delete course '{$course_id}': {$histCount} student historical transcript grade record(s) reference this course.");
-        }
-
-        // 3. Check if referenced in MAJOR_REQUIREMENTS
-        $chkMaj = $conn->prepare("SELECT COUNT(*) AS cnt FROM MAJOR_REQUIREMENTS WHERE Course_ID = ?");
-        $chkMaj->bind_param("s", $course_id);
-        $chkMaj->execute();
-        $majCount = (int)$chkMaj->get_result()->fetch_assoc()['cnt'];
-        $chkMaj->close();
-        if ($majCount > 0) {
-            throw new Exception("Cannot delete course '{$course_id}': It is currently configured as a graduation requirement for {$majCount} academic major(s).");
-        }
-
-        // 4. Check if referenced in MINOR_REQUIREMENTS
-        $chkMin = $conn->prepare("SELECT COUNT(*) AS cnt FROM MINOR_REQUIREMENTS WHERE Course_ID = ?");
-        $chkMin->bind_param("s", $course_id);
-        $chkMin->execute();
-        $minCount = (int)$chkMin->get_result()->fetch_assoc()['cnt'];
-        $chkMin->close();
-        if ($minCount > 0) {
-            throw new Exception("Cannot delete course '{$course_id}': It is currently configured as a requirement for {$minCount} academic minor(s).");
-        }
-
-        // Remove from COURSE_PREREQUISITE where it is either the prerequisite or the course
-        $delPrereqs = $conn->prepare("DELETE FROM COURSE_PREREQUISITE WHERE Course_ID = ? OR Prerequisite_Course_ID = ?");
-        $delPrereqs->bind_param("ss", $course_id, $course_id);
+        // Remove only this course's outgoing prerequisites, then delete from COURSES
+        $delPrereqs = $conn->prepare("DELETE FROM COURSE_PREREQUISITE WHERE Course_ID = ?");
+        $delPrereqs->bind_param("s", $course_id);
         $delPrereqs->execute();
         $delPrereqs->close();
 

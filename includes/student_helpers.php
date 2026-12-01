@@ -4,6 +4,7 @@
  */
 
 require_once __DIR__ . '/schedule_helpers.php';
+require_once __DIR__ . '/enrollment_helpers.php';
 
 /**
  * Grade to grade point conversion map.
@@ -30,59 +31,52 @@ function getGradePoint($grade): ?float {
 }
 
 /**
- * Average midterm grade with final exam grade to determine overall course grade.
+ * Determine the strictest passing grade required for a student to pass a given course
+ * based on declared major/minor requirements, falling back to basic passing grade 'C-' (1.7).
+ *
+ * @return array{grade: string, points: float, is_program_req: bool}
  */
-function averageMidtermAndFinalGrade($midtermGrade, $finalExamGrade) {
-    $map = [
-        'A'  => 4.0,
-        'A-' => 3.7,
-        'B+' => 3.3,
-        'B'  => 3.0,
-        'B-' => 2.7,
-        'C+' => 2.3,
-        'C'  => 2.0,
-        'C-' => 1.7,
-        'D+' => 1.3,
-        'D'  => 1.0,
-        'F'  => 0.0,
+function getRequiredPassingGradeForStudentCourse(mysqli $conn, int $studentId, string $courseId): array {
+    $stmt = $conn->prepare("
+        SELECT mr.Min_Grade
+        FROM STUDENT_MAJORS sm
+        JOIN MAJOR_REQUIREMENTS mr ON sm.Major_ID = mr.Major_ID
+        WHERE sm.Student_ID = ? AND mr.Course_ID = ?
+        UNION ALL
+        SELECT mnr.Min_Grade
+        FROM STUDENT_MINORS smn
+        JOIN MINOR_REQUIREMENTS mnr ON smn.Minor_ID = mnr.Minor_ID
+        WHERE smn.Student_ID = ? AND mnr.Course_ID = ?
+    ");
+    $stmt->bind_param("isis", $studentId, $courseId, $studentId, $courseId);
+    $stmt->execute();
+    $res = $stmt->get_result();
+
+    $highestGrade = null;
+    $highestPt = null;
+    while ($row = $res->fetch_assoc()) {
+        $grade = strtoupper(trim((string)($row['Min_Grade'] ?? '')));
+        $pt = getGradePoint($grade);
+        if ($pt !== null && ($highestPt === null || $pt > $highestPt)) {
+            $highestPt = $pt;
+            $highestGrade = $grade;
+        }
+    }
+    $stmt->close();
+
+    if ($highestPt !== null && $highestGrade !== null) {
+        return [
+            'grade'          => $highestGrade,
+            'points'         => $highestPt,
+            'is_program_req' => true,
+        ];
+    }
+
+    return [
+        'grade'          => 'C-',
+        'points'         => 1.7,
+        'is_program_req' => false,
     ];
-
-    $midterm = !empty($midtermGrade) ? strtoupper(trim((string)$midtermGrade)) : null;
-    $final   = !empty($finalExamGrade) ? strtoupper(trim((string)$finalExamGrade)) : null;
-
-    if ($final === null || !array_key_exists($final, $map)) {
-        return $finalExamGrade;
-    }
-
-    if ($midterm === null || !array_key_exists($midterm, $map)) {
-        return $final;
-    }
-
-    $avgPts = ($map[$midterm] + $map[$final]) / 2.0;
-
-    if ($avgPts >= 3.85) {
-        return 'A';
-    } elseif ($avgPts >= 3.50) {
-        return 'A-';
-    } elseif ($avgPts >= 3.15) {
-        return 'B+';
-    } elseif ($avgPts >= 2.85) {
-        return 'B';
-    } elseif ($avgPts >= 2.50) {
-        return 'B-';
-    } elseif ($avgPts >= 2.15) {
-        return 'C+';
-    } elseif ($avgPts >= 1.85) {
-        return 'C';
-    } elseif ($avgPts >= 1.50) {
-        return 'C-';
-    } elseif ($avgPts >= 1.15) {
-        return 'D+';
-    } elseif ($avgPts >= 0.50) {
-        return 'D';
-    } else {
-        return 'F';
-    }
 }
 
 /**
@@ -279,12 +273,14 @@ function getStudentProfileDetails(mysqli $conn, int $student_id): ?array {
         JOIN `USER` u ON f.Faculty_ID = u.User_ID
         LEFT JOIN LOGIN l ON u.User_ID = l.User_ID
         WHERE a.Student_ID = ?
-        LIMIT 1
+        ORDER BY u.User_LName ASC, u.User_FName ASC, f.Faculty_ID ASC
     ");
     $advStmt->bind_param("i", $student_id);
     $advStmt->execute();
-    $studentData['advisor'] = $advStmt->get_result()->fetch_assoc() ?: null;
+    $advisors = $advStmt->get_result()->fetch_all(MYSQLI_ASSOC);
     $advStmt->close();
+    $studentData['advisors'] = $advisors;
+    $studentData['advisor'] = $advisors[0] ?? null;
 
     $holds = getStudentHolds($conn, $student_id);
     $studentData['holds'] = $holds;
@@ -350,38 +346,79 @@ function getStudentScheduleBySemester(mysqli $conn, int $student_id, int $semest
  */
 function getStudentTranscriptData(mysqli $conn, int $student_id): array {
     $stmt = $conn->prepare("
-        SELECT sh.Course_ID, sh.Semester_ID, sh.Grade,
-               s.Semester_Name, s.Semester_Year, s.Start_Date,
-               c.Course_Name, c.Course_Credits, c.Course_Type,
-               st.Student_Type
-        FROM STUDENT_HISTORY sh
-        JOIN SEMESTER s ON sh.Semester_ID = s.Semester_ID
-        JOIN COURSES c ON sh.Course_ID = c.Course_ID
-        JOIN STUDENT st ON sh.Student_ID = st.Student_ID
-        WHERE sh.Student_ID = ?
-        ORDER BY s.Semester_Year ASC, s.Start_Date ASC, c.Course_ID ASC
+        SELECT Course_ID, Semester_ID, Grade,
+               Semester_Name, Semester_Year, Start_Date,
+               Course_Name, Course_Credits, Course_Type,
+               Student_Type
+        FROM (
+            SELECT sh.Course_ID, sh.Semester_ID, sh.Grade,
+                   s.Semester_Name, s.Semester_Year, s.Start_Date,
+                   c.Course_Name, c.Course_Credits, c.Course_Type,
+                   st.Student_Type
+            FROM STUDENT_HISTORY sh
+            JOIN SEMESTER s ON sh.Semester_ID = s.Semester_ID
+            JOIN COURSES c ON sh.Course_ID = c.Course_ID
+            JOIN STUDENT st ON sh.Student_ID = st.Student_ID
+            WHERE sh.Student_ID = ?
+
+            UNION ALL
+
+            SELECT cs.Course_ID, cs.Semester_ID, e.Grade,
+                   s.Semester_Name, s.Semester_Year, s.Start_Date,
+                   c.Course_Name, c.Course_Credits, c.Course_Type,
+                   st.Student_Type
+            FROM ENROLLMENT e
+            JOIN COURSE_SECTIONS cs ON e.CRN = cs.CRN
+            JOIN SEMESTER s ON cs.Semester_ID = s.Semester_ID
+            LEFT JOIN INFORMATION_RELATION ir ON s.Semester_ID = ir.Semester_ID
+            JOIN COURSES c ON cs.Course_ID = c.Course_ID
+            JOIN STUDENT st ON e.Student_ID = st.Student_ID
+            WHERE e.Student_ID = ?
+              AND e.Grade IS NOT NULL AND TRIM(e.Grade) <> ''
+              AND COALESCE(cs.Status, 'Active') <> 'Cancelled'
+              AND NOT EXISTS (
+                  SELECT 1 FROM STUDENT_HISTORY sh2
+                  WHERE sh2.Student_ID = e.Student_ID AND sh2.CRN = e.CRN
+              )
+              AND (
+                  s.End_Date < CURRENT_DATE()
+                  OR (ir.Date_Of_Final_Grades_Recording IS NOT NULL AND NOW() > DATE_ADD(TIMESTAMP(ir.Date_Of_Final_Grades_Recording, '00:00:00'), INTERVAL 72 HOUR))
+              )
+        ) AS combined_transcript
+        ORDER BY Start_Date ASC, Semester_ID ASC, Course_ID ASC
     ");
-    $stmt->bind_param("i", $student_id);
+    $stmt->bind_param("ii", $student_id, $student_id);
     $stmt->execute();
     $res = $stmt->get_result();
 
     $terms = [];
     $levelCreditsEarned = 0;
+    $totalCreditsEarned = 0;
+    $creditedCourses = [];
+    $creditedLevelCourses = [];
 
     while ($row = $res->fetch_assoc()) {
         $semId = (int)$row['Semester_ID'];
+        $courseId = (string)$row['Course_ID'];
         $credits = (int)$row['Course_Credits'];
         $grade = trim($row['Grade']);
         $pt = getGradePoint($grade);
 
-        $isPassing = ($pt !== null && $pt >= 1.0) || (strtoupper($grade) === 'P');
+        $isPassing = ($pt !== null && $pt >= 1.7) || (strtoupper($grade) === 'P');
         $creditsEarned = $isPassing ? $credits : 0;
 
         $row['credits_attempted'] = $credits;
         $row['credits_earned'] = $creditsEarned;
 
-        if ($isPassing && strcasecmp($row['Course_Type'] ?? '', $row['Student_Type'] ?? '') === 0) {
-            $levelCreditsEarned += $creditsEarned;
+        if ($isPassing && $creditsEarned > 0) {
+            if (!isset($creditedCourses[$courseId])) {
+                $creditedCourses[$courseId] = true;
+                $totalCreditsEarned += $creditsEarned;
+            }
+            if (strcasecmp($row['Course_Type'] ?? '', $row['Student_Type'] ?? '') === 0 && !isset($creditedLevelCourses[$courseId])) {
+                $creditedLevelCourses[$courseId] = true;
+                $levelCreditsEarned += $creditsEarned;
+            }
         }
 
         if (!isset($terms[$semId])) {
@@ -410,7 +447,6 @@ function getStudentTranscriptData(mysqli $conn, int $student_id): array {
 
     $cumQualityPoints = 0.0;
     $cumGradedCredits = 0;
-    $totalCreditsEarned = 0;
 
     foreach ($terms as $semId => &$term) {
         $term['term_gpa'] = ($term['term_graded_credits'] > 0)
@@ -419,7 +455,6 @@ function getStudentTranscriptData(mysqli $conn, int $student_id): array {
 
         $cumQualityPoints += $term['term_quality_points'];
         $cumGradedCredits += $term['term_graded_credits'];
-        $totalCreditsEarned += $term['term_credits_earned'];
     }
     unset($term);
 
@@ -776,8 +811,8 @@ function getDegreeAuditData(mysqli $conn, int $student_id): array {
         }
     }
 
-    // 8. Track Electives matching student level
-    $minPassPt = ($studentType === 'Graduate') ? 3.0 : 2.0;
+    // 8. Track Electives matching student level (aligned to basic 'C-' / 1.7 passing grade)
+    $minPassPt = 1.7;
     $electiveCourses = [];
     $completedElectives = [];
     $inProgressElectives = [];
@@ -983,19 +1018,16 @@ function checkAndEnforceFailedPrerequisites(mysqli $conn, int $student_id): arra
     $student_id = (int)$student_id;
     $notices = [];
 
-    $stuStmt = $conn->prepare("SELECT Student_Type FROM STUDENT WHERE Student_ID = ?");
-    $stuStmt->bind_param("i", $student_id);
-    $stuStmt->execute();
-    $stuRow = $stuStmt->get_result()->fetch_assoc();
-    $stuStmt->close();
-    $minPassingPoint = ($stuRow && strcasecmp($stuRow['Student_Type'], 'Graduate') === 0) ? 3.0 : 2.0;
-
     $enrolledStmt = $conn->prepare("
         SELECT e.CRN, cs.Course_ID, c.Course_Name, cs.Semester_ID
         FROM ENROLLMENT e
         JOIN COURSE_SECTIONS cs ON e.CRN = cs.CRN
+        JOIN SEMESTER s ON cs.Semester_ID = s.Semester_ID
         JOIN COURSES c ON cs.Course_ID = c.Course_ID
-        WHERE e.Student_ID = ? AND e.Grade IS NULL
+        WHERE e.Student_ID = ?
+          AND e.Grade IS NULL
+          AND s.Start_Date > CURRENT_DATE()
+          AND COALESCE(cs.Status, 'Active') <> 'Cancelled'
     ");
     $enrolledStmt->bind_param("i", $student_id);
     $enrolledStmt->execute();
@@ -1026,6 +1058,7 @@ function checkAndEnforceFailedPrerequisites(mysqli $conn, int $student_id): arra
 
         foreach ($prereqs as $pr) {
             $prereq_id = $pr['Prerequisite_Course_ID'];
+            $preReq = getRequiredPassingGradeForStudentCourse($conn, $student_id, $prereq_id);
 
             $histStmt = $conn->prepare("
                 SELECT Grade FROM (
@@ -1050,7 +1083,7 @@ function checkAndEnforceFailedPrerequisites(mysqli $conn, int $student_id): arra
 
             foreach ($grades as $g) {
                 $pt = getGradePoint($g);
-                if (strtoupper(trim((string)$g)) === 'P' || ($pt !== null && $pt >= $minPassingPoint)) {
+                if (strtoupper(trim((string)$g)) === 'P' || ($pt !== null && $pt >= $preReq['points'])) {
                     $hasPassed = true;
                     break;
                 } else {
@@ -1064,9 +1097,12 @@ function checkAndEnforceFailedPrerequisites(mysqli $conn, int $student_id): arra
                 FROM ENROLLMENT e
                 JOIN COURSE_SECTIONS cs ON e.CRN = cs.CRN
                 WHERE e.Student_ID = ? AND cs.Course_ID = ? AND e.CRN != ? AND e.Grade IS NULL
+                  AND COALESCE(cs.Status, 'Active') <> 'Cancelled'
+                  AND cs.Semester_ID < ?
                 LIMIT 1
             ");
-            $ipStmt->bind_param("isi", $student_id, $prereq_id, $crn);
+            $secSemId = (int)$sec['Semester_ID'];
+            $ipStmt->bind_param("isii", $student_id, $prereq_id, $crn, $secSemId);
             $ipStmt->execute();
             $isInProgress = $ipStmt->get_result()->fetch_row();
             $ipStmt->close();
@@ -1082,6 +1118,11 @@ function checkAndEnforceFailedPrerequisites(mysqli $conn, int $student_id): arra
                     $lock->execute();
                     $lock->close();
 
+                    $delAtt = $conn->prepare("DELETE FROM ATTENDANCE WHERE CRN = ? AND Student_ID = ?");
+                    $delAtt->bind_param("ii", $crn, $student_id);
+                    $delAtt->execute();
+                    $delAtt->close();
+
                     $del = $conn->prepare("DELETE FROM ENROLLMENT WHERE CRN = ? AND Student_ID = ?");
                     $del->bind_param("ii", $crn, $student_id);
                     $del->execute();
@@ -1094,14 +1135,18 @@ function checkAndEnforceFailedPrerequisites(mysqli $conn, int $student_id): arra
                         $inc->execute();
                         $inc->close();
 
+                        if ($hasFailed) {
+                            $dropNoticeText = "You were automatically dropped from {$course_id} - {$sec['Course_Name']} (CRN: {$crn}) because prerequisite {$prereq_id} was not passed (Grade: {$lastFailedGrade}, Required: {$preReq['grade']}).";
+                        } else {
+                            $dropNoticeText = "You were automatically dropped from {$course_id} - {$sec['Course_Name']} (CRN: {$crn}) because required prerequisite {$prereq_id} (Required: {$preReq['grade']}) is no longer completed or in progress.";
+                        }
+
+                        createStudentEnrollmentNotice($conn, $student_id, $crn, 'Dropped', null, $dropNoticeText);
+
                         $conn->commit();
                         $inTransaction = false;
 
-                        if ($hasFailed) {
-                            $notices[] = "You were automatically dropped from {$course_id} - {$sec['Course_Name']} (CRN: {$crn}) because prerequisite {$prereq_id} was not passed (Grade: {$lastFailedGrade}).";
-                        } else {
-                            $notices[] = "You were automatically dropped from {$course_id} - {$sec['Course_Name']} (CRN: {$crn}) because required prerequisite {$prereq_id} is no longer completed or in progress.";
-                        }
+                        $notices[] = $dropNoticeText;
                     } else {
                         if ($inTransaction) {
                             $conn->rollback();

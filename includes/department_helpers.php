@@ -9,7 +9,7 @@ require_once __DIR__ . '/ui_helpers.php';
 function getAllDepartments(mysqli $conn): array
 {
     $stmt = $conn->prepare(
-        'SELECT Department_ID, Department_Name
+        'SELECT Department_ID, Department_Name, Course_Prefix
          FROM DEPARTMENT
          ORDER BY Department_Name ASC'
     );
@@ -23,7 +23,7 @@ function getAllDepartments(mysqli $conn): array
 function getDepartmentById(mysqli $conn, int $departmentId): ?array
 {
     $stmt = $conn->prepare(
-        'SELECT Department_ID, Department_Name, Department_Email, Department_Phone
+        'SELECT Department_ID, Department_Name, Course_Prefix, Department_Email, Department_Phone
          FROM DEPARTMENT
          WHERE Department_ID = ?'
     );
@@ -162,7 +162,7 @@ function isFacultyInDepartmentRoster(mysqli $conn, int $departmentId, int $facul
 function getDepartmentDetailsById(mysqli $conn, int $departmentId): ?array
 {
     $stmt = $conn->prepare(
-        "SELECT d.Department_ID, d.Department_Name, d.Department_Email,
+        "SELECT d.Department_ID, d.Department_Name, d.Course_Prefix, d.Department_Email,
                 d.Department_Phone, d.Office_ID, d.Chair_ID,
                 b.Building_Name AS Office_Building, r.Room_NO AS Office_Room,
                 CONCAT(cu.User_FName, ' ', cu.User_LName) AS Chair_Name
@@ -258,14 +258,47 @@ function getAllOfficesWithDepartmentUsage(mysqli $conn): array
 }
 
 /**
- * Fetch faculty members not yet on the specified department's roster, with current dept count and % time sum.
+ * Format a stored Percent_Time decimal cleanly (e.g., 100%, 50%, 33.33%).
+ */
+function formatPercentTime(float|string|null $pct): string
+{
+    if ($pct === null || $pct === '') {
+        return '0%';
+    }
+    $formatted = number_format((float)$pct, 2, '.', '');
+    $trimmed = rtrim(rtrim($formatted, '0'), '.');
+    return ($trimmed === '' ? '0' : $trimmed) . '%';
+}
+
+/**
+ * Automatically split a faculty member's DEPARTMENT_ROSTER Percent_Time equally across assigned departments.
+ * Must be invoked inside the caller's active transaction.
+ */
+function rebalanceFacultyDepartmentPercentages(mysqli $conn, int $facultyId): void
+{
+    $cntStmt = $conn->prepare('SELECT COUNT(*) AS cnt FROM DEPARTMENT_ROSTER WHERE Faculty_ID = ? FOR UPDATE');
+    $cntStmt->bind_param('i', $facultyId);
+    $cntStmt->execute();
+    $cnt = (int)($cntStmt->get_result()->fetch_assoc()['cnt'] ?? 0);
+    $cntStmt->close();
+
+    if ($cnt > 0) {
+        $pct = round(100.0 / $cnt, 2);
+        $updStmt = $conn->prepare('UPDATE DEPARTMENT_ROSTER SET Percent_Time = ? WHERE Faculty_ID = ?');
+        $updStmt->bind_param('di', $pct, $facultyId);
+        $updStmt->execute();
+        $updStmt->close();
+    }
+}
+
+/**
+ * Fetch faculty members not yet on the specified department's roster alongside current department count.
  */
 function getAvailableFacultyForDepartment(mysqli $conn, int $departmentId): array
 {
     $stmt = $conn->prepare(
         'SELECT f.Faculty_ID, f.Faculty_Type, f.Rank, u.User_FName, u.User_LName,
-                (SELECT COUNT(*) FROM DEPARTMENT_ROSTER dr2 WHERE dr2.Faculty_ID = f.Faculty_ID) AS Current_Dept_Count,
-                (SELECT COALESCE(SUM(dr3.Percent_Time), 0) FROM DEPARTMENT_ROSTER dr3 WHERE dr3.Faculty_ID = f.Faculty_ID) AS Current_Total_Percent
+                (SELECT COUNT(*) FROM DEPARTMENT_ROSTER dr2 WHERE dr2.Faculty_ID = f.Faculty_ID) AS Current_Dept_Count
          FROM FACULTY f
          JOIN `USER` u ON f.Faculty_ID = u.User_ID
          WHERE f.Faculty_ID NOT IN (

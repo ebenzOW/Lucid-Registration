@@ -101,7 +101,10 @@ if ($departmentId === false || $departmentId === null) {
         <?php else: ?>
             <div class="d-flex flex-wrap justify-content-between align-items-start gap-3 mb-4">
                 <div>
-                    <h1 class="display-6 fw-bold text-dark mb-2"><?= escapeHtml($department['Department_Name']) ?></h1>
+                    <div class="d-flex flex-wrap align-items-center gap-2 mb-2">
+                        <h1 class="display-6 fw-bold text-dark mb-0"><?= escapeHtml($department['Department_Name']) ?></h1>
+                        <span class="badge bg-primary fs-6">Prefix: <?= escapeHtml($department['Course_Prefix'] ?? '') ?></span>
+                    </div>
                     <div class="d-flex flex-wrap gap-3 text-secondary small">
                         <span><strong>Email:</strong>
                             <a href="mailto:<?= escapeHtml($department['Department_Email']) ?>"><?= escapeHtml($department['Department_Email']) ?></a>
@@ -153,7 +156,7 @@ if ($departmentId === false || $departmentId === null) {
                                     <input type="hidden" name="department_id" value="<?= (int)$department['Department_ID'] ?>">
                                     <input type="hidden" name="csrf_token" value="<?= escapeHtml($csrfToken) ?>">
 
-                                    <div class="col-md-5">
+                                    <div class="col-md-7">
                                         <label for="assign-faculty-id" class="form-label small fw-semibold mb-1">Assign Faculty Member</label>
                                         <select id="assign-faculty-id" name="faculty_id" class="form-select form-select-sm" required>
                                             <option value="">-- Select Faculty --</option>
@@ -161,26 +164,16 @@ if ($departmentId === false || $departmentId === null) {
                                                 $isPT = (stripos((string)$af['Faculty_Type'], 'Part') !== false);
                                                 $cap = $isPT ? 1 : 3;
                                                 $cnt = (int)$af['Current_Dept_Count'];
-                                                $totalPct = (float)$af['Current_Total_Percent'];
-                                                $remainingPct = max(0.0, round(100.0 - $totalPct, 2));
                                                 $atCap = ($cnt >= $cap);
-                                                $atPctCap = ($remainingPct <= 0);
-                                                $isOptDisabled = ($atCap || $atPctCap);
-                                                $capNote = $atCap ? ' - At Cap' : ($atPctCap ? ' - 0% Remaining' : '');
+                                                $capNote = $atCap ? ' - At Cap' : '';
                                             ?>
                                                 <option value="<?= (int)$af['Faculty_ID'] ?>"
-                                                        data-remaining-pct="<?= escapeHtml((string)$remainingPct) ?>"
-                                                        <?= $isOptDisabled ? 'disabled' : '' ?>>
+                                                        <?= $atCap ? 'disabled' : '' ?>>
                                                     <?= escapeHtml($af['User_LName'] . ', ' . $af['User_FName']) ?>
-                                                    (<?= escapeHtml($af['Faculty_Type']) ?>, <?= $cnt ?>/<?= $cap ?> depts, <?= $remainingPct ?>% remaining<?= $capNote ?>)
+                                                    (<?= escapeHtml($af['Faculty_Type']) ?>, <?= $cnt ?>/<?= $cap ?> depts<?= $capNote ?>)
                                                 </option>
                                             <?php endforeach; ?>
                                         </select>
-                                    </div>
-                                    <div class="col-md-2">
-                                        <label for="assign-percent-time" class="form-label small fw-semibold mb-1">% Time</label>
-                                        <input type="number" id="assign-percent-time" name="percent_time" class="form-control form-control-sm"
-                                               min="1" max="100" step="0.5" value="100" required>
                                     </div>
                                     <div class="col-md-3">
                                         <label for="assign-date" class="form-label small fw-semibold mb-1">Assignment Date</label>
@@ -227,7 +220,7 @@ if ($departmentId === false || $departmentId === null) {
                                                         <div><?= escapeHtml($member['Rank'] ?? 'Faculty') ?></div>
                                                         <span class="badge bg-secondary-subtle text-secondary"><?= escapeHtml($member['Faculty_Type']) ?></span>
                                                     </td>
-                                                    <td class="text-center small fw-semibold"><?= number_format((float)$member['Percent_Time'], 0) ?>%</td>
+                                                    <td class="text-center small fw-semibold"><?= escapeHtml(formatPercentTime($member['Percent_Time'])) ?></td>
                                                     <td>
                                                         <?php if ($isChair): ?>
                                                             <span class="badge bg-primary">Department Chair</span>
@@ -424,12 +417,21 @@ if ($departmentId === false || $departmentId === null) {
                             <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
                         </div>
                         <div class="modal-body p-4">
+                            <?php $hasDeptCourses = !empty($departmentCourses); ?>
                             <p class="small text-secondary">Department ID: <?= (int)$department['Department_ID'] ?> (cannot be changed)</p>
                             <div class="row g-3">
-                                <div class="col-12">
+                                <div class="col-md-8">
                                     <label for="edit-department-name" class="form-label">Department Name <span class="text-danger">*</span></label>
                                     <input id="edit-department-name" name="department_name" class="form-control" maxlength="100" required
                                            value="<?= escapeHtml($department['Department_Name']) ?>">
+                                </div>
+                                <div class="col-md-4">
+                                    <label for="edit-department-course-prefix" class="form-label">Course Prefix <span class="text-danger">*</span></label>
+                                    <input id="edit-department-course-prefix" name="course_prefix" class="form-control text-uppercase" maxlength="5" pattern="[A-Za-z]{2,5}" required
+                                           value="<?= escapeHtml($department['Course_Prefix'] ?? '') ?>" <?= $hasDeptCourses ? 'readonly' : '' ?>>
+                                    <div class="form-text">
+                                        <?= $hasDeptCourses ? 'Locked because this department already has courses using this prefix.' : '2–5 uppercase letters (e.g. CS, MATH).' ?>
+                                    </div>
                                 </div>
                                 <div class="col-md-6">
                                     <label for="edit-department-email" class="form-label">Email <span class="text-danger">*</span></label>
@@ -525,22 +527,5 @@ if ($departmentId === false || $departmentId === null) {
         <div class="container text-center text-muted small">&copy; <?= date('Y') ?> Lucid University. All rights reserved.</div>
     </footer>
     <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js"></script>
-    <?php if ($canWrite): ?>
-        <script>
-        document.addEventListener('DOMContentLoaded', function () {
-            const facultySelect = document.getElementById('assign-faculty-id');
-            const percentInput = document.getElementById('assign-percent-time');
-            if (facultySelect && percentInput) {
-                facultySelect.addEventListener('change', function () {
-                    const selectedOpt = facultySelect.options[facultySelect.selectedIndex];
-                    const rawRem = selectedOpt ? parseFloat(selectedOpt.getAttribute('data-remaining-pct') || '100') : 100;
-                    const maxAllowed = isNaN(rawRem) ? 100 : Math.min(100, Math.max(0, rawRem));
-                    percentInput.max = String(maxAllowed);
-                    percentInput.value = String(maxAllowed);
-                });
-            }
-        });
-        </script>
-    <?php endif; ?>
 </body>
 </html>

@@ -101,6 +101,26 @@ try {
         }
         $checkStmt->close();
 
+        // Block editing if any room in the building has active or historical assignments
+        $useStmt = $conn->prepare("
+            SELECT COUNT(*) AS Cnt
+            FROM ROOM r
+            WHERE r.Building_ID = ?
+              AND (
+                  EXISTS (SELECT 1 FROM COURSE_SECTIONS cs WHERE cs.Room_ID = r.Room_ID)
+                  OR EXISTS (SELECT 1 FROM FACULTY f WHERE f.Office_ID = r.Room_ID)
+                  OR EXISTS (SELECT 1 FROM DEPARTMENT d WHERE d.Office_ID = r.Room_ID)
+              )
+        ");
+        $useStmt->bind_param("s", $building_id);
+        $useStmt->execute();
+        $inUseCnt = (int)($useStmt->get_result()->fetch_assoc()['Cnt'] ?? 0);
+        $useStmt->close();
+
+        if ($inUseCnt > 0) {
+            throw new Exception("Cannot edit building '{$building_id}': it has active or historical room, faculty, or department usage.");
+        }
+
         $updStmt = $conn->prepare("UPDATE BUILDING SET Building_Name = ?, Usage_Purpose = ? WHERE Building_ID = ?");
         $updStmt->bind_param("sss", $building_name, $usage_purpose, $building_id);
         if (!$updStmt->execute()) {
@@ -114,6 +134,50 @@ try {
         $inTransaction = false;
 
         $_SESSION['success_message'] = "Building '{$building_id}' was successfully updated!";
+        header("Location: manage_facilities.php");
+        exit;
+
+    } elseif ($action === 'delete_building') {
+        $building_id = strtoupper(trim($_POST['building_id'] ?? ''));
+        if ($building_id === '') {
+            throw new Exception("Building ID is required for deletion.");
+        }
+
+        $conn->begin_transaction();
+        $inTransaction = true;
+
+        $checkStmt = $conn->prepare("SELECT Building_Name FROM BUILDING WHERE Building_ID = ? FOR UPDATE");
+        $checkStmt->bind_param("s", $building_id);
+        $checkStmt->execute();
+        $bldRow = $checkStmt->get_result()->fetch_assoc();
+        $checkStmt->close();
+        if (!$bldRow) {
+            throw new Exception("Building '{$building_id}' does not exist.");
+        }
+
+        $rcStmt = $conn->prepare("SELECT COUNT(*) AS Cnt FROM ROOM WHERE Building_ID = ? FOR UPDATE");
+        $rcStmt->bind_param("s", $building_id);
+        $rcStmt->execute();
+        $roomCnt = (int)($rcStmt->get_result()->fetch_assoc()['Cnt'] ?? 0);
+        $rcStmt->close();
+
+        if ($roomCnt > 0) {
+            throw new Exception("Cannot delete building '{$building_id}': {$roomCnt} room(s) still belong to this building. Delete all rooms first.");
+        }
+
+        $delBld = $conn->prepare("DELETE FROM BUILDING WHERE Building_ID = ?");
+        $delBld->bind_param("s", $building_id);
+        if (!$delBld->execute()) {
+            throw new Exception("Failed to delete building: " . $delBld->error);
+        }
+        $delBld->close();
+
+        logAdminActivity($conn, $admin_id, 'Building', $building_id, 'Delete', "Deleted building {$building_id} ({$bldRow['Building_Name']})");
+
+        $conn->commit();
+        $inTransaction = false;
+
+        $_SESSION['success_message'] = "Building '{$building_id}' was successfully deleted.";
         header("Location: manage_facilities.php");
         exit;
 
@@ -212,20 +276,12 @@ try {
         exit;
 
     } elseif ($action === 'update_room') {
-        $room_id     = strtoupper(trim($_POST['room_id'] ?? ''));
-        $building_id = strtoupper(trim($_POST['building_id'] ?? ''));
-        $room_no     = trim($_POST['room_no'] ?? '');
-        $room_type   = ucfirst(strtolower(trim($_POST['room_type'] ?? '')));
-        $capacity    = (int)($_POST['capacity'] ?? 0);
+        $room_id   = strtoupper(trim($_POST['room_id'] ?? ''));
+        $room_type = ucfirst(strtolower(trim($_POST['room_type'] ?? '')));
+        $capacity  = (int)($_POST['capacity'] ?? 0);
 
         if ($room_id === '') {
             throw new Exception("Room ID is required for update.");
-        }
-        if ($building_id === '') {
-            throw new Exception("Please select a valid building.");
-        }
-        if ($room_no === '' || strlen($room_no) > 10) {
-            throw new Exception("Room Number must be 1 to 10 characters.");
         }
         if (!in_array($room_type, ['Lecture', 'Lab', 'Office'], true)) {
             throw new Exception("Room Type must be Lecture, Lab, or Office.");
@@ -237,7 +293,7 @@ try {
         $conn->begin_transaction();
         $inTransaction = true;
 
-        // Lock existing Room row
+        // Lock existing Room row; Building_ID and Room_NO remain immutable
         $rStmt = $conn->prepare("SELECT Room_Type, Building_ID, Room_NO FROM ROOM WHERE Room_ID = ? FOR UPDATE");
         $rStmt->bind_param("s", $room_id);
         $rStmt->execute();
@@ -248,76 +304,35 @@ try {
             throw new Exception("Room '{$room_id}' does not exist.");
         }
 
-        $oldType = ucfirst(strtolower((string)$oldRoom['Room_Type']));
+        $building_id = (string)$oldRoom['Building_ID'];
+        $room_no     = (string)$oldRoom['Room_NO'];
 
-        // Verify target Building exists
-        $bStmt = $conn->prepare("SELECT 1 FROM BUILDING WHERE Building_ID = ? FOR UPDATE");
-        $bStmt->bind_param("s", $building_id);
-        $bStmt->execute();
-        if ($bStmt->get_result()->num_rows === 0) {
-            $bStmt->close();
-            throw new Exception("Building '{$building_id}' does not exist.");
-        }
-        $bStmt->close();
+        // Block any edit when the room has active or historical assignments
+        $secCheck = $conn->prepare("SELECT COUNT(*) AS Cnt FROM COURSE_SECTIONS WHERE Room_ID = ?");
+        $secCheck->bind_param("s", $room_id);
+        $secCheck->execute();
+        $secCnt = (int)($secCheck->get_result()->fetch_assoc()['Cnt'] ?? 0);
+        $secCheck->close();
 
-        // Enforce uniqueness of (Building_ID, Room_NO) across different Room_IDs
-        $dupCheck = $conn->prepare("SELECT 1 FROM ROOM WHERE Building_ID = ? AND Room_NO = ? AND Room_ID != ? FOR UPDATE");
-        $dupCheck->bind_param("sss", $building_id, $room_no, $room_id);
-        $dupCheck->execute();
-        if ($dupCheck->get_result()->num_rows > 0) {
-            $dupCheck->close();
-            throw new Exception("Room number '{$room_no}' is already in use in building '{$building_id}'.");
-        }
-        $dupCheck->close();
+        $facCheck = $conn->prepare("SELECT COUNT(*) AS Cnt FROM FACULTY WHERE Office_ID = ?");
+        $facCheck->bind_param("s", $room_id);
+        $facCheck->execute();
+        $facCnt = (int)($facCheck->get_result()->fetch_assoc()['Cnt'] ?? 0);
+        $facCheck->close();
 
-        // Validate type transitions against foreign key constraints
-        if ($oldType === 'Office' && in_array($room_type, ['Lecture', 'Lab'], true)) {
-            // Verify FACULTY (Office_ID) and DEPARTMENT (Office_ID) have 0 references
-            $facCheck = $conn->prepare("SELECT COUNT(*) AS Cnt FROM FACULTY WHERE Office_ID = ?");
-            $facCheck->bind_param("s", $room_id);
-            $facCheck->execute();
-            $facCnt = (int)($facCheck->get_result()->fetch_assoc()['Cnt'] ?? 0);
-            $facCheck->close();
+        $deptCheck = $conn->prepare("SELECT COUNT(*) AS Cnt FROM DEPARTMENT WHERE Office_ID = ?");
+        $deptCheck->bind_param("s", $room_id);
+        $deptCheck->execute();
+        $deptCnt = (int)($deptCheck->get_result()->fetch_assoc()['Cnt'] ?? 0);
+        $deptCheck->close();
 
-            $deptCheck = $conn->prepare("SELECT COUNT(*) AS Cnt FROM DEPARTMENT WHERE Office_ID = ?");
-            $deptCheck->bind_param("s", $room_id);
-            $deptCheck->execute();
-            $deptCnt = (int)($deptCheck->get_result()->fetch_assoc()['Cnt'] ?? 0);
-            $deptCheck->close();
-
-            if ($facCnt > 0 || $deptCnt > 0) {
-                throw new Exception("Cannot convert Office '{$room_id}' to an instructional classroom/lab: it is currently assigned as an office to {$facCnt} faculty member(s) and {$deptCnt} department(s).");
-            }
-        } elseif (in_array($oldType, ['Lecture', 'Lab'], true) && $room_type === 'Office') {
-            // Verify COURSE_SECTIONS (Room_ID) has 0 references
-            $secCheck = $conn->prepare("SELECT COUNT(*) AS Cnt FROM COURSE_SECTIONS WHERE Room_ID = ?");
-            $secCheck->bind_param("s", $room_id);
-            $secCheck->execute();
-            $secCnt = (int)($secCheck->get_result()->fetch_assoc()['Cnt'] ?? 0);
-            $secCheck->close();
-
-            if ($secCnt > 0) {
-                throw new Exception("Cannot convert room '{$room_id}' to an Office: {$secCnt} course section(s) are currently scheduled in this room.");
-            }
+        if ($secCnt > 0 || $facCnt > 0 || $deptCnt > 0) {
+            throw new Exception("Cannot edit room '{$room_id}': it has active or historical course section, faculty, or department records.");
         }
 
-        // Capacity check for Lecture / Lab
-        if (in_array($room_type, ['Lecture', 'Lab'], true)) {
-            $maxCheck = $conn->prepare("SELECT MAX(Available_seats) AS Max_Seats FROM COURSE_SECTIONS WHERE Room_ID = ?");
-            $maxCheck->bind_param("s", $room_id);
-            $maxCheck->execute();
-            $maxRow = $maxCheck->get_result()->fetch_assoc();
-            $maxCheck->close();
-            $maxSeats = isset($maxRow['Max_Seats']) ? (int)$maxRow['Max_Seats'] : 0;
-
-            if ($maxSeats > 0 && $capacity < $maxSeats) {
-                throw new Exception("Specified capacity ({$capacity}) cannot be less than the maximum seats configured for scheduled course sections in this room ({$maxSeats}).");
-            }
-        }
-
-        // Update ROOM table
-        $updRoom = $conn->prepare("UPDATE ROOM SET Building_ID = ?, Room_NO = ?, Room_Type = ? WHERE Room_ID = ?");
-        $updRoom->bind_param("ssss", $building_id, $room_no, $room_type, $room_id);
+        // Update ROOM type only (Building_ID & Room_NO remain immutable)
+        $updRoom = $conn->prepare("UPDATE ROOM SET Room_Type = ? WHERE Room_ID = ?");
+        $updRoom->bind_param("ss", $room_type, $room_id);
         if (!$updRoom->execute()) {
             throw new Exception("Failed to update room: " . $updRoom->error);
         }
@@ -377,6 +392,69 @@ try {
         $inTransaction = false;
 
         $_SESSION['success_message'] = "Room '{$room_id}' was successfully updated!";
+        header("Location: manage_facilities.php");
+        exit;
+
+    } elseif ($action === 'delete_room') {
+        $room_id = strtoupper(trim($_POST['room_id'] ?? ''));
+        if ($room_id === '') {
+            throw new Exception("Room ID is required for deletion.");
+        }
+
+        $conn->begin_transaction();
+        $inTransaction = true;
+
+        $rStmt = $conn->prepare("SELECT Room_ID FROM ROOM WHERE Room_ID = ? FOR UPDATE");
+        $rStmt->bind_param("s", $room_id);
+        $rStmt->execute();
+        if ($rStmt->get_result()->num_rows === 0) {
+            $rStmt->close();
+            throw new Exception("Room '{$room_id}' does not exist.");
+        }
+        $rStmt->close();
+
+        $secCheck = $conn->prepare("SELECT COUNT(*) AS Cnt FROM COURSE_SECTIONS WHERE Room_ID = ?");
+        $secCheck->bind_param("s", $room_id);
+        $secCheck->execute();
+        $secCnt = (int)($secCheck->get_result()->fetch_assoc()['Cnt'] ?? 0);
+        $secCheck->close();
+
+        $facCheck = $conn->prepare("SELECT COUNT(*) AS Cnt FROM FACULTY WHERE Office_ID = ?");
+        $facCheck->bind_param("s", $room_id);
+        $facCheck->execute();
+        $facCnt = (int)($facCheck->get_result()->fetch_assoc()['Cnt'] ?? 0);
+        $facCheck->close();
+
+        $deptCheck = $conn->prepare("SELECT COUNT(*) AS Cnt FROM DEPARTMENT WHERE Office_ID = ?");
+        $deptCheck->bind_param("s", $room_id);
+        $deptCheck->execute();
+        $deptCnt = (int)($deptCheck->get_result()->fetch_assoc()['Cnt'] ?? 0);
+        $deptCheck->close();
+
+        if ($secCnt > 0 || $facCnt > 0 || $deptCnt > 0) {
+            throw new Exception(
+                "Cannot delete room '{$room_id}': referenced by {$secCnt} course section(s), {$facCnt} faculty member(s), and {$deptCnt} department(s)."
+            );
+        }
+
+        foreach ([
+            "DELETE FROM LECTURE WHERE Lecture_ID = ?",
+            "DELETE FROM LAB WHERE Lab_ID = ?",
+            "DELETE FROM OFFICE WHERE Office_ID = ?",
+            "DELETE FROM ROOM WHERE Room_ID = ?",
+        ] as $delSql) {
+            $delStmt = $conn->prepare($delSql);
+            $delStmt->bind_param("s", $room_id);
+            $delStmt->execute();
+            $delStmt->close();
+        }
+
+        logAdminActivity($conn, $admin_id, 'Room', $room_id, 'Delete', "Deleted room {$room_id}");
+
+        $conn->commit();
+        $inTransaction = false;
+
+        $_SESSION['success_message'] = "Room '{$room_id}' was successfully deleted.";
         header("Location: manage_facilities.php");
         exit;
 
