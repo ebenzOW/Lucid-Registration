@@ -5,9 +5,9 @@
  *
  * Allows Level 2+ administrators to update section assignments (Faculty, Room,
  * Time Slot, Seats, and Status) subject to semester lifecycle rules:
- * - Past Semesters (< 202608 or 'Past'): Readonly, no edits allowed.
- * - Current Semester (Fall 2026 = 202608): Instructor & Room only.
- * - Future Semesters (> 202608): Full editing (Instructor, Room, Time Slot, Seats, Status).
+ * - Past Semesters (End_Date < today or 'Past'): Readonly, no edits allowed.
+ * - Current Semester: Instructor & Room only.
+ * - Future Semesters: Full editing (Instructor, Room, Time Slot, Seats, Status).
  */
 
 require_once 'admin_guard.php';
@@ -65,10 +65,12 @@ if (!$sec) {
     exit;
 }
 
-$semId = (int)$sec['Semester_ID'];
-$isPast = ($semId < 202608 || ($sec['Status'] ?? '') === 'Past');
-$isCurrent = ($semId === 202608 && !$isPast);
-$isFuture = ($semId > 202608);
+$activeTerms  = getActiveSemesters($conn, true);
+$currentSemId = $activeTerms['current_id'];
+$semId        = (int)$sec['Semester_ID'];
+$isPast       = isPastSemester($sec) || (($sec['Status'] ?? '') === 'Past');
+$isCurrent    = (!$isPast && classifySemester($sec, $currentSemId) === 'Current');
+$isFuture     = (!$isPast && !$isCurrent);
 $enrolledCount = (int)$sec['Enrolled_Count'];
 
 // Fetch Eligible Faculty & Rooms for current assignment
@@ -152,7 +154,7 @@ $timeSlots = $filterOpts['time_slots'];
             </div>
         <?php elseif ($isCurrent): ?>
             <div class="alert alert-info shadow-sm">
-                <strong>Active Term Lifecycle:</strong> Fall 2026 is currently in session. Course schedule time slot and capacity are locked; only Instructor and Room re-assignments are permitted.
+                <strong>Active Term Lifecycle:</strong> <?= htmlspecialchars($sec['Semester_Name'] . ' ' . $sec['Semester_Year'], ENT_QUOTES, 'UTF-8') ?> is currently in session. Course schedule time slot and capacity are locked; only Instructor and Room re-assignments are permitted.
             </div>
         <?php elseif ($isFuture): ?>
             <div class="alert alert-primary shadow-sm">

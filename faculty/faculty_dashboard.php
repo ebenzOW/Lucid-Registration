@@ -29,9 +29,15 @@ $faculty_office    = $faculty['Office_ID'] ?? 'TBA';
 $faculty_dept      = $faculty['Department_Names'] ?? 'General Academics';
 $faculty_specialty = $faculty['Specialty'] ?? 'General';
 
-//Fetch Fall 2026 and Spring 2027 Teaching Schedules
-$fallSchedule   = getFacultyScheduleBySemester($conn, $faculty_id, 202608);
-$springSchedule = getFacultyScheduleBySemester($conn, $faculty_id, 202701);
+// Fetch Current and Upcoming Active Semesters & Teaching Schedules
+$activeTerms    = getActiveSemesters($conn, true);
+$currentSemId   = $activeTerms['current_id'];
+$upcomingSemId  = $activeTerms['upcoming_id'];
+$currentLabel   = $activeTerms['current_label'];
+$upcomingLabel  = $activeTerms['upcoming_label'];
+
+$fallSchedule   = $currentSemId ? getFacultyScheduleBySemester($conn, $faculty_id, $currentSemId) : ['sections' => []];
+$springSchedule = $upcomingSemId ? getFacultyScheduleBySemester($conn, $faculty_id, $upcomingSemId) : ['sections' => []];
 $fallSections   = $fallSchedule['sections'];
 $springSections = $springSchedule['sections'];
 
@@ -67,7 +73,7 @@ if ($roster_crn) {
     if ($rosterSectionInfo) {
         $rosterStudents = getSectionRoster($conn, $roster_crn, $faculty_id);
 
-        // Attendance & Grades are restricted exclusively to Current Semester (202608)
+        // Attendance & Grades are restricted exclusively to Current Semester
         if (!$isCurrentSemester && $activeTab !== 'roster') {
             $activeTab = 'roster';
         }
@@ -79,12 +85,13 @@ if ($roster_crn) {
         $meetingMeta = null;
         $attendanceMap = [];
 
-        if ($isCurrentSemester) {
+        if ($isCurrentSemester && $currentSemId) {
             $irStmt = $conn->prepare("
                 SELECT Date_Of_Midterm_Grade_Recording, Date_Of_Final_Grades_Recording
                 FROM INFORMATION_RELATION
-                WHERE Semester_ID = 202608
+                WHERE Semester_ID = ?
             ");
+            $irStmt->bind_param("i", $currentSemId);
             $irStmt->execute();
             $infoRel = $irStmt->get_result()->fetch_assoc();
             $irStmt->close();
@@ -178,13 +185,13 @@ if ($roster_crn) {
                             <div class="col-4">
                                 <div class="p-3 bg-light rounded border">
                                     <div class="h3 fw-bold mb-0 text-primary"><?= count($fallSections) ?></div>
-                                    <div class="small text-muted text-uppercase" style="font-size: 0.72rem;">Fall 2026 Load</div>
+                                    <div class="small text-muted text-uppercase" style="font-size: 0.72rem;"><?= htmlspecialchars($currentLabel, ENT_QUOTES, 'UTF-8') ?> Load</div>
                                 </div>
                             </div>
                             <div class="col-4">
                                 <div class="p-3 bg-light rounded border">
                                     <div class="h3 fw-bold mb-0 text-primary"><?= count($springSections) ?></div>
-                                    <div class="small text-muted text-uppercase" style="font-size: 0.72rem;">Spring 2027 Load</div>
+                                    <div class="small text-muted text-uppercase" style="font-size: 0.72rem;"><?= htmlspecialchars($upcomingLabel, ENT_QUOTES, 'UTF-8') ?> Load</div>
                                 </div>
                             </div>
                             <div class="col-4">
@@ -550,19 +557,19 @@ if ($roster_crn) {
             </div>
         <?php endif; ?>
 
-        <!-- Fall 2026 Teaching Schedule Table (Current Semester) -->
+        <!-- Current Semester Teaching Schedule Table -->
         <div class="card shadow-sm border-0 mb-4">
             <div class="card-header bg-white py-3 d-flex justify-content-between align-items-center">
                 <div>
-                    <h5 class="mb-0 fw-bold">Fall 2026 Teaching Schedule</h5>
-                    <small class="text-muted">Active Teaching Term (Semester ID: 202608)</small>
+                    <h5 class="mb-0 fw-bold"><?= htmlspecialchars($currentLabel, ENT_QUOTES, 'UTF-8') ?> Teaching Schedule</h5>
+                    <small class="text-muted">Active Teaching Term (Semester ID: <?= $currentSemId ? (int)$currentSemId : 'N/A' ?>)</small>
                 </div>
                 <span class="badge bg-primary fs-6"><?= count($fallSections) ?> Section(s)</span>
             </div>
             <div class="card-body p-0">
                 <?php if (empty($fallSections)): ?>
                     <div class="p-4 text-center text-muted">
-                        No teaching sections assigned for Fall 2026.
+                        No teaching sections assigned for <?= htmlspecialchars($currentLabel, ENT_QUOTES, 'UTF-8') ?>.
                     </div>
                 <?php else: ?>
                     <div class="table-responsive">
@@ -619,19 +626,19 @@ if ($roster_crn) {
             </div>
         </div>
 
-        <!-- Spring 2027 Teaching Schedule Table (Upcoming Registration Term) -->
+        <!-- Upcoming Registration Term Teaching Schedule Table -->
         <div class="card shadow-sm border-0 mb-4">
             <div class="card-header bg-white py-3 d-flex justify-content-between align-items-center">
                 <div>
-                    <h5 class="mb-0 fw-bold">Spring 2027 Teaching Schedule</h5>
-                    <small class="text-muted">Upcoming Registration Term (Semester ID: 202701)</small>
+                    <h5 class="mb-0 fw-bold"><?= htmlspecialchars($upcomingLabel, ENT_QUOTES, 'UTF-8') ?> Teaching Schedule</h5>
+                    <small class="text-muted">Upcoming Registration Term (Semester ID: <?= $upcomingSemId ? (int)$upcomingSemId : 'N/A' ?>)</small>
                 </div>
                 <span class="badge bg-info text-dark fs-6"><?= count($springSections) ?> Section(s)</span>
             </div>
             <div class="card-body p-0">
                 <?php if (empty($springSections)): ?>
                     <div class="p-4 text-center text-muted">
-                        No teaching sections assigned for Spring 2027.
+                        No teaching sections assigned for <?= htmlspecialchars($upcomingLabel, ENT_QUOTES, 'UTF-8') ?>.
                     </div>
                 <?php else: ?>
                     <div class="table-responsive">
