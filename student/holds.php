@@ -51,7 +51,7 @@ $has_active_holds = !empty($holds);
             </div>
             <div>
                 <a href="student_dashboard.php" class="btn btn-outline-secondary btn-sm">
-                    &larr; Return to Dashboard
+                    &larr; Back to Dashboard
                 </a>
             </div>
         </div>

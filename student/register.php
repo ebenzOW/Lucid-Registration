@@ -148,6 +148,19 @@ unset($_SESSION['flash_error'], $_SESSION['flash_success']);
 
     <div class="container mb-5">
 
+        <!-- Page Header -->
+        <div class="d-flex flex-wrap justify-content-between align-items-center mb-4 gap-2">
+            <div>
+                <h2 class="fw-bold mb-1">Course Registration</h2>
+                <div class="text-secondary">
+                    Register for, manage, and review courses for <?= htmlspecialchars($semester_label, ENT_QUOTES, 'UTF-8') ?>.
+                </div>
+            </div>
+            <div class="d-flex flex-wrap align-items-center gap-2">
+                <a href="student_dashboard.php" class="btn btn-outline-secondary btn-sm">&larr; Back to Dashboard</a>
+            </div>
+        </div>
+
         <!-- Flash Messages -->
         <?php if ($flashSuccess): ?>
             <div class="alert alert-success alert-dismissible fade show" role="alert">

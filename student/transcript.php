@@ -35,7 +35,15 @@ $rootPrefix      = '../';
     <?= renderStudentNavbar($conn, $student_id, 'transcript.php') ?>
 
     <div class="container mb-5">
-        <h2 class="mb-3">Unofficial Academic Transcript</h2>
+        <!-- Page Header -->
+        <div class="d-flex flex-wrap justify-content-between align-items-center mb-4 gap-2">
+            <div>
+                <h2 class="fw-bold mb-1">Unofficial Academic Transcript</h2>
+            </div>
+            <div class="d-flex flex-wrap align-items-center gap-2">
+                <a href="student_dashboard.php" class="btn btn-outline-secondary btn-sm">&larr; Back to Dashboard</a>
+            </div>
+        </div>
 
         <!-- Student Profile Card -->
         <div class="card mb-4">

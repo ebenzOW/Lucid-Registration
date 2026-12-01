@@ -42,10 +42,11 @@ $rootPrefix = '../';
                     Comprehensive evaluation of statutory degree requirements, departmental concentrations, and elective credit progress.
                 </p>
             </div>
-            <div>
-                <a href="majors_minors.php" class="btn btn-outline-primary shadow-sm">
+            <div class="d-flex flex-wrap align-items-center gap-2">
+                <a href="majors_minors.php" class="btn btn-outline-primary btn-sm">
                     <i class="bi bi-mortarboard me-1"></i> Declare / View Majors &amp; Minors
                 </a>
+                <a href="student_dashboard.php" class="btn btn-outline-secondary btn-sm">&larr; Back to Dashboard</a>
             </div>
         </div>
 

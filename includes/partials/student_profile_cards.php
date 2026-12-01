@@ -177,14 +177,32 @@ $formattedAddress = $canViewPrivate ? formatAddress($user) : '';
                             <?php endif; ?>
                         </td>
                     </tr>
+                    <?php
+                        // Backward-compatible with callers that still supply a single 'advisor'.
+                        $advisors = $studentData['advisors'] ??
+                            (!empty($studentData['advisor']) ? [$studentData['advisor']] : []);
+                    ?>
                     <tr>
-                        <th class="text-muted align-top"><?= $isAdminDetailsView ? 'Academic Advisor:' : 'Assigned Advisor:' ?></th>
+                        <th class="text-muted align-top"><?= $isAdminDetailsView ? 'Academic Advisor(s):' : 'Assigned Advisor(s):' ?></th>
                         <td>
-                            <?php if (!empty($studentData['advisor'])): ?>
-                                <strong><?= renderFacultyLink($studentData['advisor']['Faculty_ID'] ?? 0, 'Dr. ' . ($studentData['advisor']['User_FName'] ?? '') . ' ' . ($studentData['advisor']['User_LName'] ?? ''), $rootPrefix) ?></strong><br>
-                                <small class="text-muted">
-                                    Email: <a href="mailto:<?= htmlspecialchars($studentData['advisor']['User_Email'] ?? '', ENT_QUOTES, 'UTF-8') ?>"><?= htmlspecialchars($studentData['advisor']['User_Email'] ?? '', ENT_QUOTES, 'UTF-8') ?></a>
-                                </small>
+                            <?php if (!empty($advisors)): ?>
+                                <?php foreach ($advisors as $index => $advisor): ?>
+                                    <div class="<?= $index > 0 ? 'border-top mt-2 pt-2' : '' ?>">
+                                        <strong><?= renderFacultyLink(
+                                            $advisor['Faculty_ID'] ?? 0,
+                                            'Dr. ' . trim(($advisor['User_FName'] ?? '') . ' ' . ($advisor['User_LName'] ?? '')),
+                                            $rootPrefix
+                                        ) ?></strong>
+                                        <div class="small text-muted">
+                                            Email:
+                                            <?php if (!empty($advisor['User_Email'])): ?>
+                                                <a href="mailto:<?= htmlspecialchars($advisor['User_Email'], ENT_QUOTES, 'UTF-8') ?>"><?= htmlspecialchars($advisor['User_Email'], ENT_QUOTES, 'UTF-8') ?></a>
+                                            <?php else: ?>
+                                                <span>Not on file</span>
+                                            <?php endif; ?>
+                                        </div>
+                                    </div>
+                                <?php endforeach; ?>
                             <?php else: ?>
                                 <span class="text-muted">No academic advisor assigned</span>
                             <?php endif; ?>
