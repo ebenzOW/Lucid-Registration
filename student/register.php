@@ -96,6 +96,15 @@ $enrolledCrns = $scheduleData['crns'];
 $enrolledCourseIds = $scheduleData['course_ids'];
 $total_enrolled_credits = $scheduleData['total_credits'];
 
+$timeSlotConflictMap = getTimeSlotConflictMap($conn);
+$enrolledActiveSlotInfo = [];
+foreach ($enrolledCourses as $ec) {
+    if (($ec['Status'] ?? 'Active') !== 'Cancelled' && !empty($ec['Time_Slot_ID'])) {
+        $enrolledActiveSlotInfo[(int)$ec['Time_Slot_ID']] = $ec['Course_ID'] . ' (CRN ' . (int)$ec['CRN'] . ')';
+    }
+}
+$regCsrfToken = getCsrfToken('student_reg_csrf');
+
 // 5. Fetch Filter Options
 $filterOptions = getMasterScheduleFilterOptions($conn);
 $departments   = $filterOptions['departments'];
@@ -289,6 +298,7 @@ unset($_SESSION['flash_error'], $_SESSION['flash_success']);
                                         <td class="text-end pe-3">
                                             <!-- Plain HTML POST Form to drop_action.php -->
                                             <form method="POST" action="drop_action.php" class="d-inline">
+                                                <input type="hidden" name="csrf_token" value="<?= escapeHtml($regCsrfToken) ?>">
                                                 <input type="hidden" name="crn" value="<?= (int)$sec['CRN'] ?>">
                                                 <input type="hidden" name="semester" value="<?= (int)$selected_sem_id ?>">
                                                 <button type="submit" class="btn btn-sm btn-outline-danger" <?= !$is_drop_open ? 'disabled' : '' ?>>
@@ -423,11 +433,22 @@ unset($_SESSION['flash_error'], $_SESSION['flash_success']);
                                 <?php foreach ($catalogSections as $sec): 
                                     $secCrn = (int)$sec['CRN'];
                                     $secCourseId = $sec['Course_ID'];
+                                    $secTimeSlotId = (int)$sec['Time_Slot_ID'];
                                     $seatsAvailable = (int)$sec['Available_seats'];
                                     $enrolledCount = (int)($sec['Enrolled_Count'] ?? 0);
                                     $allowedSeats = $enrolledCount + $seatsAvailable;
                                     $isEnrolled = in_array($secCrn, $enrolledCrns, true);
                                     $isEnrolledInCourse = in_array($secCourseId, $enrolledCourseIds, true);
+                                    $conflictLabel = null;
+                                    if (!$isEnrolled && !$isEnrolledInCourse) {
+                                        $confSlots = $timeSlotConflictMap[$secTimeSlotId] ?? [$secTimeSlotId];
+                                        foreach ($confSlots as $csId) {
+                                            if (isset($enrolledActiveSlotInfo[(int)$csId])) {
+                                                $conflictLabel = $enrolledActiveSlotInfo[(int)$csId];
+                                                break;
+                                            }
+                                        }
+                                    }
                                 ?>
                                     <tr>
                                         <td><strong><?= $secCrn ?></strong></td>
@@ -455,7 +476,12 @@ unset($_SESSION['flash_error'], $_SESSION['flash_success']);
                                         </td>
                                         <td><?= htmlspecialchars((string)$sec['Course_Credits'], ENT_QUOTES, 'UTF-8') ?></td>
                                         <td><?= renderFacultyLink($sec['Faculty_ID'] ?? 0, $sec['Instructor_Name'], '../') ?></td>
-                                        <td><?= formatSchedule($sec['Time_Slot_Day'], $sec['Start_Time'], $sec['End_Time']) ?></td>
+                                        <td>
+                                            <?= formatSchedule($sec['Time_Slot_Day'], $sec['Start_Time'], $sec['End_Time']) ?>
+                                            <?php if ($conflictLabel !== null): ?>
+                                                <div><span class="badge bg-warning text-dark mt-1">Conflicts with <?= htmlspecialchars($conflictLabel, ENT_QUOTES, 'UTF-8') ?></span></div>
+                                            <?php endif; ?>
+                                        </td>
                                         <td><?= htmlspecialchars($sec['Building_Name'] . ' ' . $sec['Room_NO'], ENT_QUOTES, 'UTF-8') ?></td>
                                         <td class="text-center">
                                             <?php if ($seatsAvailable <= 0): ?>
@@ -475,9 +501,12 @@ unset($_SESSION['flash_error'], $_SESSION['flash_success']);
                                                 <button type="button" class="btn btn-sm btn-secondary" disabled>Closed</button>
                                             <?php elseif ($seatsAvailable <= 0): ?>
                                                 <button type="button" class="btn btn-sm btn-danger" disabled>Full</button>
+                                            <?php elseif ($conflictLabel !== null): ?>
+                                                <button type="button" class="btn btn-sm btn-warning text-dark" disabled title="Schedule overlaps with <?= htmlspecialchars($conflictLabel, ENT_QUOTES, 'UTF-8') ?>">Conflict</button>
                                             <?php else: ?>
                                                 <!-- Plain HTML POST Form to register_action.php -->
                                                 <form method="POST" action="register_action.php" class="d-inline">
+                                                    <input type="hidden" name="csrf_token" value="<?= escapeHtml($regCsrfToken) ?>">
                                                     <input type="hidden" name="crn" value="<?= $secCrn ?>">
                                                     <input type="hidden" name="semester" value="<?= (int)$selected_sem_id ?>">
                                                     <button type="submit" class="btn btn-sm btn-primary">Register</button>

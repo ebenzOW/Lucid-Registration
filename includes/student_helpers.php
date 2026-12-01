@@ -300,7 +300,7 @@ function getStudentProfileDetails(mysqli $conn, int $student_id): ?array {
 function getStudentScheduleBySemester(mysqli $conn, int $student_id, int $semester_id): array {
     $stmt = $conn->prepare("
         SELECT e.CRN, cs.Course_ID, cs.Section_Number, cs.Semester_ID, cs.Faculty_ID, cs.Status,
-               c.Course_Name, c.Course_Credits, c.Course_Type, c.Course_Description,
+               cs.Time_Slot_ID, c.Course_Name, c.Course_Credits, c.Course_Type, c.Course_Description,
                dept.Department_Name,
                ts.Time_Slot_Day, p.Start_Time, p.End_Time,
                b.Building_Name, r.Room_NO,

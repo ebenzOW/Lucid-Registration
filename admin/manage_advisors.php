@@ -165,6 +165,7 @@ $facultySql = "
     SELECT 
         f.Faculty_ID,
         f.Faculty_Type,
+        ftf.Faculty_ID AS FT_ID,
         f.Rank,
         f.Office_ID,
         f.Specialty,
@@ -178,11 +179,12 @@ $facultySql = "
         COUNT(DISTINCT adv.Student_ID) AS Advisee_Count
     FROM FACULTY f
     JOIN `USER` u ON f.Faculty_ID = u.User_ID
+    LEFT JOIN FULL_TIME_FACULTY ftf ON f.Faculty_ID = ftf.Faculty_ID
     LEFT JOIN LOGIN l ON f.Faculty_ID = l.User_ID
     LEFT JOIN DEPARTMENT_ROSTER dr ON f.Faculty_ID = dr.Faculty_ID
     LEFT JOIN DEPARTMENT d ON dr.Department_ID = d.Department_ID
     LEFT JOIN ADVISOR_STUDENT adv ON f.Faculty_ID = adv.Faculty_ID
-    GROUP BY f.Faculty_ID, f.Faculty_Type, f.Rank, f.Office_ID, f.Specialty,
+    GROUP BY f.Faculty_ID, f.Faculty_Type, ftf.Faculty_ID, f.Rank, f.Office_ID, f.Specialty,
              u.User_FName, u.User_MName, u.User_LName, l.User_Email, u.User_PhoneNo
     ORDER BY u.User_LName ASC, u.User_FName ASC
 ";
@@ -198,7 +200,7 @@ $totalAvailableSpots = 0;
 if ($facultyResult) {
     while ($fRow = $facultyResult->fetch_assoc()) {
         $fid = (int)$fRow['Faculty_ID'];
-        $isFT = ($fRow['Faculty_Type'] === 'Full-Time');
+        $isFT = ($fRow['Faculty_Type'] === 'Full-Time' && $fRow['FT_ID'] !== null);
         $advCount = (int)$fRow['Advisee_Count'];
         $availSpots = $isFT ? max(0, 15 - $advCount) : 0;
 

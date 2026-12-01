@@ -8,11 +8,16 @@ require_once __DIR__ . '/ui_helpers.php';
 
 function getAllDepartments(mysqli $conn): array
 {
-    $sql = 'SELECT Department_ID, Department_Name
-            FROM DEPARTMENT
-            ORDER BY Department_Name ASC';
+    $stmt = $conn->prepare(
+        'SELECT Department_ID, Department_Name
+         FROM DEPARTMENT
+         ORDER BY Department_Name ASC'
+    );
+    $stmt->execute();
+    $departments = $stmt->get_result()->fetch_all(MYSQLI_ASSOC);
+    $stmt->close();
 
-    return $conn->query($sql)->fetch_all(MYSQLI_ASSOC);
+    return $departments;
 }
 
 function getDepartmentById(mysqli $conn, int $departmentId): ?array
@@ -135,4 +140,143 @@ function getMinorRequiredCoursesByDepartment(mysqli $conn, int $departmentId): a
     $stmt->close();
 
     return $coursesByMinor;
+}
+
+/**
+ * Verify whether a faculty member belongs to the specified department's roster.
+ */
+function isFacultyInDepartmentRoster(mysqli $conn, int $departmentId, int $facultyId): bool
+{
+    $stmt = $conn->prepare('SELECT 1 FROM DEPARTMENT_ROSTER WHERE Department_ID = ? AND Faculty_ID = ?');
+    $stmt->bind_param('ii', $departmentId, $facultyId);
+    $stmt->execute();
+    $found = $stmt->get_result()->fetch_row() !== null;
+    $stmt->close();
+
+    return $found;
+}
+
+/**
+ * Fetch detailed department record including assigned office and Chair name.
+ */
+function getDepartmentDetailsById(mysqli $conn, int $departmentId): ?array
+{
+    $stmt = $conn->prepare(
+        "SELECT d.Department_ID, d.Department_Name, d.Department_Email,
+                d.Department_Phone, d.Office_ID, d.Chair_ID,
+                b.Building_Name AS Office_Building, r.Room_NO AS Office_Room,
+                CONCAT(cu.User_FName, ' ', cu.User_LName) AS Chair_Name
+         FROM DEPARTMENT d
+         LEFT JOIN OFFICE o ON d.Office_ID = o.Office_ID
+         LEFT JOIN ROOM r ON o.Office_ID = r.Room_ID
+         LEFT JOIN BUILDING b ON r.Building_ID = b.Building_ID
+         LEFT JOIN `USER` cu ON d.Chair_ID = cu.User_ID
+         WHERE d.Department_ID = ?"
+    );
+    $stmt->bind_param('i', $departmentId);
+    $stmt->execute();
+    $department = $stmt->get_result()->fetch_assoc();
+    $stmt->close();
+
+    return $department ?: null;
+}
+
+/**
+ * Fetch all faculty currently assigned to a department's roster with Chair eligibility metadata.
+ */
+function getDepartmentRoster(mysqli $conn, int $departmentId): array
+{
+    $stmt = $conn->prepare(
+        'SELECT dr.Faculty_ID, dr.Date_of_Assignment, dr.Percent_Time,
+                f.Faculty_Type, f.Rank, f.Specialty,
+                ftf.Faculty_ID AS FT_ID,
+                u.User_FName, u.User_LName, l.User_Email,
+                dm.Role AS Manager_Role,
+                other_d.Department_Name AS Other_Chair_Dept
+         FROM DEPARTMENT_ROSTER dr
+         JOIN FACULTY f ON dr.Faculty_ID = f.Faculty_ID
+         LEFT JOIN FULL_TIME_FACULTY ftf ON f.Faculty_ID = ftf.Faculty_ID
+         JOIN `USER` u ON f.Faculty_ID = u.User_ID
+         LEFT JOIN LOGIN l ON u.User_ID = l.User_ID
+         LEFT JOIN DEPARTMENT_MANAGERS dm
+             ON dm.Department_ID = dr.Department_ID AND dm.Faculty_ID = dr.Faculty_ID
+         LEFT JOIN DEPARTMENT other_d
+             ON other_d.Chair_ID = f.Faculty_ID AND other_d.Department_ID <> dr.Department_ID
+         WHERE dr.Department_ID = ?
+         ORDER BY u.User_LName ASC, u.User_FName ASC'
+    );
+    $stmt->bind_param('i', $departmentId);
+    $stmt->execute();
+    $roster = $stmt->get_result()->fetch_all(MYSQLI_ASSOC);
+    $stmt->close();
+
+    return $roster;
+}
+
+/**
+ * Fetch non-Chair department positions from DEPARTMENT_MANAGERS.
+ */
+function getDepartmentOtherManagers(mysqli $conn, int $departmentId): array
+{
+    $stmt = $conn->prepare(
+        "SELECT dm.Faculty_ID, dm.Role, f.Rank, f.Faculty_Type,
+                u.User_FName, u.User_LName
+         FROM DEPARTMENT_MANAGERS dm
+         JOIN FACULTY f ON dm.Faculty_ID = f.Faculty_ID
+         JOIN `USER` u ON f.Faculty_ID = u.User_ID
+         WHERE dm.Department_ID = ?
+           AND LOWER(dm.Role) NOT IN ('chair', 'department chair')
+         ORDER BY dm.Role ASC, u.User_LName ASC"
+    );
+    $stmt->bind_param('i', $departmentId);
+    $stmt->execute();
+    $managers = $stmt->get_result()->fetch_all(MYSQLI_ASSOC);
+    $stmt->close();
+
+    return $managers;
+}
+
+/**
+ * Fetch all campus offices alongside any department currently assigned to each office.
+ */
+function getAllOfficesWithDepartmentUsage(mysqli $conn): array
+{
+    $stmt = $conn->prepare(
+        'SELECT o.Office_ID, b.Building_Name, r.Room_NO,
+                (SELECT d.Department_ID FROM DEPARTMENT d WHERE d.Office_ID = o.Office_ID ORDER BY d.Department_ID ASC LIMIT 1) AS Assigned_Department_ID,
+                (SELECT d.Department_Name FROM DEPARTMENT d WHERE d.Office_ID = o.Office_ID ORDER BY d.Department_ID ASC LIMIT 1) AS Assigned_Department_Name
+         FROM OFFICE o
+         JOIN ROOM r ON o.Office_ID = r.Room_ID
+         JOIN BUILDING b ON r.Building_ID = b.Building_ID
+         ORDER BY b.Building_Name ASC, r.Room_NO ASC'
+    );
+    $stmt->execute();
+    $offices = $stmt->get_result()->fetch_all(MYSQLI_ASSOC);
+    $stmt->close();
+
+    return $offices;
+}
+
+/**
+ * Fetch faculty members not yet on the specified department's roster, with current dept count and % time sum.
+ */
+function getAvailableFacultyForDepartment(mysqli $conn, int $departmentId): array
+{
+    $stmt = $conn->prepare(
+        'SELECT f.Faculty_ID, f.Faculty_Type, f.Rank, u.User_FName, u.User_LName,
+                (SELECT COUNT(*) FROM DEPARTMENT_ROSTER dr2 WHERE dr2.Faculty_ID = f.Faculty_ID) AS Current_Dept_Count,
+                (SELECT COALESCE(SUM(dr3.Percent_Time), 0) FROM DEPARTMENT_ROSTER dr3 WHERE dr3.Faculty_ID = f.Faculty_ID) AS Current_Total_Percent
+         FROM FACULTY f
+         JOIN `USER` u ON f.Faculty_ID = u.User_ID
+         WHERE f.Faculty_ID NOT IN (
+             SELECT Faculty_ID FROM DEPARTMENT_ROSTER WHERE Department_ID = ?
+         )
+         ORDER BY u.User_LName ASC, u.User_FName ASC'
+    );
+    $stmt->bind_param('i', $departmentId);
+    $stmt->execute();
+    $faculty = $stmt->get_result()->fetch_all(MYSQLI_ASSOC);
+    $stmt->close();
+
+    return $faculty;
 }

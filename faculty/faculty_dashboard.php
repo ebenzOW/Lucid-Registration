@@ -40,6 +40,8 @@ $fallSchedule   = $currentSemId ? getFacultyScheduleBySemester($conn, $faculty_i
 $springSchedule = $upcomingSemId ? getFacultyScheduleBySemester($conn, $faculty_id, $upcomingSemId) : ['sections' => []];
 $fallSections   = $fallSchedule['sections'];
 $springSections = $springSchedule['sections'];
+$activeFallCount   = count(array_filter($fallSections, static fn(array $s): bool => ($s['Status'] ?? 'Active') !== 'Cancelled'));
+$activeSpringCount = count(array_filter($springSections, static fn(array $s): bool => ($s['Status'] ?? 'Active') !== 'Cancelled'));
 
 //Fetch Assigned Advisee Count
 $adviseeCount = getFacultyAdviseeCount($conn, $faculty_id);
@@ -56,7 +58,7 @@ if ($roster_crn) {
     foreach ($fallSections as $sec) {
         if ((int)$sec['CRN'] === $roster_crn) {
             $rosterSectionInfo = $sec;
-            $isCurrentSemester = true;
+            $isCurrentSemester = !in_array($sec['Status'] ?? 'Active', ['Past', 'Cancelled'], true);
             break;
         }
     }
@@ -184,13 +186,13 @@ if ($roster_crn) {
                         <div class="row g-2 text-center">
                             <div class="col-4">
                                 <div class="p-3 bg-light rounded border">
-                                    <div class="h3 fw-bold mb-0 text-primary"><?= count($fallSections) ?></div>
+                                    <div class="h3 fw-bold mb-0 text-primary"><?= $activeFallCount ?></div>
                                     <div class="small text-muted text-uppercase" style="font-size: 0.72rem;"><?= htmlspecialchars($currentLabel, ENT_QUOTES, 'UTF-8') ?> Load</div>
                                 </div>
                             </div>
                             <div class="col-4">
                                 <div class="p-3 bg-light rounded border">
-                                    <div class="h3 fw-bold mb-0 text-primary"><?= count($springSections) ?></div>
+                                    <div class="h3 fw-bold mb-0 text-primary"><?= $activeSpringCount ?></div>
                                     <div class="small text-muted text-uppercase" style="font-size: 0.72rem;"><?= htmlspecialchars($upcomingLabel, ENT_QUOTES, 'UTF-8') ?> Load</div>
                                 </div>
                             </div>
@@ -227,19 +229,19 @@ if ($roster_crn) {
                                 </small>
                             <?php endif; ?>
                         </div>
-                        <a href="dashboard.php" class="btn btn-outline-secondary btn-sm">Close Workspace &times;</a>
+                        <a href="faculty_dashboard.php" class="btn btn-outline-secondary btn-sm">Close Workspace &times;</a>
                     </div>
 
                     <!-- Bootstrap Nav Tabs for Roster | Attendance | Grades -->
                     <ul class="nav nav-tabs card-header-tabs">
                         <li class="nav-item">
-                            <a class="nav-link <?= ($activeTab === 'roster') ? 'active fw-bold' : '' ?>" href="dashboard.php?roster_crn=<?= (int)$roster_crn ?>&tab=roster#section-workspace">
+                            <a class="nav-link <?= ($activeTab === 'roster') ? 'active fw-bold' : '' ?>" href="faculty_dashboard.php?roster_crn=<?= (int)$roster_crn ?>&tab=roster#section-workspace">
                                 Roster
                             </a>
                         </li>
                         <?php if ($isCurrentSemester): ?>
                             <li class="nav-item">
-                                <a class="nav-link <?= ($activeTab === 'attendance') ? 'active fw-bold' : '' ?>" href="dashboard.php?roster_crn=<?= (int)$roster_crn ?>&tab=attendance#section-workspace">
+                                <a class="nav-link <?= ($activeTab === 'attendance') ? 'active fw-bold' : '' ?>" href="faculty_dashboard.php?roster_crn=<?= (int)$roster_crn ?>&tab=attendance#section-workspace">
                                     Attendance
                                     <?php if ($meetingMeta && $meetingMeta['is_live_now']): ?>
                                         <span class="badge bg-success ms-1">Live</span>
@@ -247,7 +249,7 @@ if ($roster_crn) {
                                 </a>
                             </li>
                             <li class="nav-item">
-                                <a class="nav-link <?= ($activeTab === 'grades') ? 'active fw-bold' : '' ?>" href="dashboard.php?roster_crn=<?= (int)$roster_crn ?>&tab=grades#section-workspace">
+                                <a class="nav-link <?= ($activeTab === 'grades') ? 'active fw-bold' : '' ?>" href="faculty_dashboard.php?roster_crn=<?= (int)$roster_crn ?>&tab=grades#section-workspace">
                                     Grades
                                     <?php if ($midtermOpen || $finalOpen): ?>
                                         <span class="badge bg-primary ms-1">Open</span>
@@ -326,7 +328,7 @@ if ($roster_crn) {
                             <?php if ($isCurrentSemester): ?>
                                 <div class="p-3 bg-light border-top text-end">
                                     <span class="text-muted me-2 small">Need to enter or update grades?</span>
-                                    <a href="dashboard.php?roster_crn=<?= (int)$roster_crn ?>&tab=grades#section-workspace" class="btn btn-outline-primary btn-sm">
+                                    <a href="faculty_dashboard.php?roster_crn=<?= (int)$roster_crn ?>&tab=grades#section-workspace" class="btn btn-outline-primary btn-sm">
                                         Open Grade Entry &rarr;
                                     </a>
                                 </div>
@@ -564,7 +566,7 @@ if ($roster_crn) {
                     <h5 class="mb-0 fw-bold"><?= htmlspecialchars($currentLabel, ENT_QUOTES, 'UTF-8') ?> Teaching Schedule</h5>
                     <small class="text-muted">Active Teaching Term (Semester ID: <?= $currentSemId ? (int)$currentSemId : 'N/A' ?>)</small>
                 </div>
-                <span class="badge bg-primary fs-6"><?= count($fallSections) ?> Section(s)</span>
+                <span class="badge bg-primary fs-6"><?= $activeFallCount ?> Active Section(s)</span>
             </div>
             <div class="card-body p-0">
                 <?php if (empty($fallSections)): ?>
@@ -591,12 +593,19 @@ if ($roster_crn) {
                                 <?php foreach ($fallSections as $sec):
                                     $sCrn = (int)$sec['CRN'];
                                     $isSelected = ($roster_crn === $sCrn);
+                                    $secStatus = $sec['Status'] ?? 'Active';
+                                    $isEditableSec = !in_array($secStatus, ['Past', 'Cancelled'], true);
                                 ?>
                                     <tr class="<?= $isSelected ? 'table-primary' : '' ?>">
                                         <td><strong><?= $sCrn ?></strong></td>
                                         <td><span class="badge bg-secondary"><?= htmlspecialchars($sec['Course_ID'], ENT_QUOTES, 'UTF-8') ?></span></td>
                                         <td><?= (int)$sec['Section_Number'] ?></td>
-                                        <td class="fw-semibold"><?= htmlspecialchars($sec['Course_Name'], ENT_QUOTES, 'UTF-8') ?></td>
+                                        <td class="fw-semibold">
+                                            <?= htmlspecialchars($sec['Course_Name'], ENT_QUOTES, 'UTF-8') ?>
+                                            <?php if ($secStatus === 'Cancelled'): ?>
+                                                <span class="badge bg-danger ms-1">Cancelled</span>
+                                            <?php endif; ?>
+                                        </td>
                                         <td><?= (int)$sec['Course_Credits'] ?></td>
                                         <td><?= formatSchedule($sec['Time_Slot_Day'], $sec['Start_Time'], $sec['End_Time']) ?></td>
                                         <td><?= htmlspecialchars($sec['Building_Name'] . ' ' . $sec['Room_NO'], ENT_QUOTES, 'UTF-8') ?></td>
@@ -609,12 +618,14 @@ if ($roster_crn) {
                                                 <a href="?roster_crn=<?= $sCrn ?>&tab=roster#section-workspace" class="btn btn-outline-primary <?= ($isSelected && $activeTab === 'roster') ? 'active' : '' ?>">
                                                     Roster
                                                 </a>
-                                                <a href="?roster_crn=<?= $sCrn ?>&tab=attendance#section-workspace" class="btn btn-outline-success <?= ($isSelected && $activeTab === 'attendance') ? 'active' : '' ?>">
-                                                    Attendance
-                                                </a>
-                                                <a href="?roster_crn=<?= $sCrn ?>&tab=grades#section-workspace" class="btn btn-outline-warning <?= ($isSelected && $activeTab === 'grades') ? 'active' : '' ?>">
-                                                    Grades
-                                                </a>
+                                                <?php if ($isEditableSec): ?>
+                                                    <a href="?roster_crn=<?= $sCrn ?>&tab=attendance#section-workspace" class="btn btn-outline-success <?= ($isSelected && $activeTab === 'attendance') ? 'active' : '' ?>">
+                                                        Attendance
+                                                    </a>
+                                                    <a href="?roster_crn=<?= $sCrn ?>&tab=grades#section-workspace" class="btn btn-outline-warning <?= ($isSelected && $activeTab === 'grades') ? 'active' : '' ?>">
+                                                        Grades
+                                                    </a>
+                                                <?php endif; ?>
                                             </div>
                                         </td>
                                     </tr>
@@ -633,7 +644,7 @@ if ($roster_crn) {
                     <h5 class="mb-0 fw-bold"><?= htmlspecialchars($upcomingLabel, ENT_QUOTES, 'UTF-8') ?> Teaching Schedule</h5>
                     <small class="text-muted">Upcoming Registration Term (Semester ID: <?= $upcomingSemId ? (int)$upcomingSemId : 'N/A' ?>)</small>
                 </div>
-                <span class="badge bg-info text-dark fs-6"><?= count($springSections) ?> Section(s)</span>
+                <span class="badge bg-info text-dark fs-6"><?= $activeSpringCount ?> Active Section(s)</span>
             </div>
             <div class="card-body p-0">
                 <?php if (empty($springSections)): ?>

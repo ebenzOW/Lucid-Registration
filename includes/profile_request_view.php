@@ -61,7 +61,7 @@ foreach ($requests as $row) {
                 <a href="../user_profile.php?user_id=<?= (int)$portalUserId ?>" class="btn btn-outline-primary btn-sm">
                     View My Full Profile
                 </a>
-                <a href="dashboard.php" class="btn btn-outline-secondary btn-sm">
+                <a href="../dashboard.php" class="btn btn-outline-secondary btn-sm">
                     &larr; Return to Dashboard
                 </a>
             </div>

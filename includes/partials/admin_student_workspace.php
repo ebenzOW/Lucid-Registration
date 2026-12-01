@@ -79,7 +79,7 @@ $adminNavTabs = [
                 <a href="admin/view_users.php?view=undergrads" class="btn btn-outline-secondary btn-sm">
                     &larr; User Directory
                 </a>
-                <a href="admin/dashboard.php" class="btn btn-outline-primary btn-sm">
+                <a href="admin/admin_dashboard.php" class="btn btn-outline-primary btn-sm">
                     Admin Dashboard &rarr;
                 </a>
             </div>
@@ -110,19 +110,66 @@ $adminNavTabs = [
     <!-- Right Column: Content Workspace -->
     <div class="col-lg-9">
         <?php if ($adminView === 'enrollment'):
+            $canWriteEnrollment  = (($adminSecurityLevel ?? (int)($_SESSION['Security_Level'] ?? 1)) >= 2);
+            $enrollmentCsrfToken = $adminEnrollmentCsrf ?? '';
             $termSchedules = [
-                ['title' => $currentLabel . ' Enrolled Sections (Current Term)', 'empty' => 'No course sections enrolled for ' . $currentLabel . '.', 'data' => $fallSchedule],
-                ['title' => $upcomingLabel . ' Pre-Registration (Upcoming Term)', 'empty' => 'No pre-registered course sections for ' . $upcomingLabel . '.', 'data' => $springSchedule],
+                [
+                    'title'         => $currentLabel . ' Enrolled Sections (Current Term)',
+                    'empty'         => 'No course sections enrolled for ' . $currentLabel . '.',
+                    'data'          => $fallSchedule,
+                    'sem_id'        => $currentSemId,
+                    'sem_label'     => $currentLabel,
+                    'sem_info'      => $currentSemInfo ?? null,
+                    'open_sections' => $currentOpenSections ?? [],
+                ],
+                [
+                    'title'         => $upcomingLabel . ' Pre-Registration (Upcoming Term)',
+                    'empty'         => 'No pre-registered course sections for ' . $upcomingLabel . '.',
+                    'data'          => $springSchedule,
+                    'sem_id'        => $upcomingSemId ?? null,
+                    'sem_label'     => $upcomingLabel,
+                    'sem_info'      => $upcomingSemInfo ?? null,
+                    'open_sections' => $upcomingOpenSections ?? [],
+                ],
             ];
+            $allTermJsonPayloads = [];
         ?>
-            <?php foreach ($termSchedules as $termBlock):
-                $schedData = $termBlock['data'] ?? [];
+            <?php foreach ($termSchedules as $termIdx => $termBlock):
+                $schedData    = $termBlock['data'] ?? [];
                 $schedCourses = $schedData['courses'] ?? [];
+                $termSemId    = !empty($termBlock['sem_id']) ? (int)$termBlock['sem_id'] : null;
+                $termSemLabel = (string)($termBlock['sem_label'] ?? '');
+                $termSemInfo  = $termBlock['sem_info'] ?? null;
+                $isTermRegOpen  = $canWriteEnrollment && $termSemInfo && !empty($termSemInfo['is_reg_open']);
+                $isTermDropOpen = $canWriteEnrollment && $termSemInfo && !empty($termSemInfo['is_drop_open']);
+
+                $termPayload = [];
+                foreach (($termBlock['open_sections'] ?? []) as $os) {
+                    $termPayload[] = [
+                        'crn'        => (int)$os['CRN'],
+                        'courseId'   => (string)$os['Course_ID'],
+                        'courseName' => (string)$os['Course_Name'],
+                        'sec'        => (string)$os['Section_Number'],
+                        'credits'    => (int)$os['Course_Credits'],
+                        'level'      => (string)$os['Course_Type'],
+                        'schedule'   => trim((string)$os['Time_Slot_Day'] . ' ' . date('g:i A', strtotime((string)$os['Start_Time'])) . '–' . date('g:i A', strtotime((string)$os['End_Time']))),
+                        'instructor' => (string)$os['Instructor_Name'],
+                        'seats'      => (int)$os['Available_seats'],
+                    ];
+                }
+                $allTermJsonPayloads[$termIdx] = $termPayload;
             ?>
                 <div class="card shadow-sm border-0 mb-4">
-                    <div class="card-header bg-white py-3 d-flex justify-content-between align-items-center">
+                    <div class="card-header bg-white py-3 d-flex flex-wrap justify-content-between align-items-center gap-2">
                         <h5 class="mb-0 fw-bold"><?= htmlspecialchars($termBlock['title'], ENT_QUOTES, 'UTF-8') ?></h5>
-                        <span class="badge bg-primary"><?= (int)($schedData['total_credits'] ?? 0) ?> Total Credits</span>
+                        <div class="d-flex align-items-center gap-2">
+                            <?php if ($canWriteEnrollment && $termSemId): ?>
+                                <a href="admin/manage_enrollments.php?student_id=<?= (int)$target_id ?>&amp;semester=<?= $termSemId ?>" class="btn btn-outline-primary btn-sm">
+                                    Manage in Full Tool
+                                </a>
+                            <?php endif; ?>
+                            <span class="badge bg-primary"><?= (int)($schedData['total_credits'] ?? 0) ?> Total Credits</span>
+                        </div>
                     </div>
                     <div class="card-body p-0">
                         <?php if (empty($schedCourses)): ?>
@@ -141,15 +188,19 @@ $adminNavTabs = [
                                             <th>Schedule</th>
                                             <th>Room</th>
                                             <th class="text-center">Status</th>
+                                            <?php if ($isTermDropOpen): ?>
+                                                <th class="text-end pe-3">Actions</th>
+                                            <?php endif; ?>
                                         </tr>
                                     </thead>
                                     <tbody>
                                         <?php foreach ($schedCourses as $c):
+                                            $cCrn = (int)$c['CRN'];
                                             $cStatus = $c['Status'] ?? 'Active';
                                             $statusBadge = ($cStatus === 'Active') ? 'bg-success' : (($cStatus === 'Cancelled') ? 'bg-danger' : 'bg-secondary');
                                         ?>
                                             <tr>
-                                                <td><strong><?= (int)$c['CRN'] ?></strong></td>
+                                                <td><strong><?= $cCrn ?></strong></td>
                                                 <td><span class="badge text-bg-light border"><?= htmlspecialchars($c['Course_ID'], ENT_QUOTES, 'UTF-8') ?></span></td>
                                                 <td><?= htmlspecialchars((string)$c['Section_Number'], ENT_QUOTES, 'UTF-8') ?></td>
                                                 <td class="fw-semibold"><?= htmlspecialchars($c['Course_Name'], ENT_QUOTES, 'UTF-8') ?></td>
@@ -162,6 +213,27 @@ $adminNavTabs = [
                                                         <?= htmlspecialchars($cStatus, ENT_QUOTES, 'UTF-8') ?>
                                                     </span>
                                                 </td>
+                                                <?php if ($isTermDropOpen): ?>
+                                                    <td class="text-end pe-3">
+                                                        <?php if ($cStatus === 'Active'): ?>
+                                                            <button type="button"
+                                                                    class="btn btn-outline-danger btn-sm py-0 px-2"
+                                                                    style="font-size: 0.78rem;"
+                                                                    data-bs-toggle="modal"
+                                                                    data-bs-target="#adminProfileDropModal"
+                                                                    data-student-id="<?= (int)$target_id ?>"
+                                                                    data-student-name="<?= htmlspecialchars($fullName, ENT_QUOTES, 'UTF-8') ?>"
+                                                                    data-crn="<?= $cCrn ?>"
+                                                                    data-course="<?= htmlspecialchars($c['Course_ID'] . ' — ' . $c['Course_Name'], ENT_QUOTES, 'UTF-8') ?>"
+                                                                    data-semester="<?= htmlspecialchars($termSemLabel, ENT_QUOTES, 'UTF-8') ?>"
+                                                                    data-semester-id="<?= (int)$termSemId ?>">
+                                                                Drop
+                                                            </button>
+                                                        <?php else: ?>
+                                                            <span class="text-muted">&mdash;</span>
+                                                        <?php endif; ?>
+                                                    </td>
+                                                <?php endif; ?>
                                             </tr>
                                         <?php endforeach; ?>
                                     </tbody>
@@ -169,8 +241,164 @@ $adminNavTabs = [
                             </div>
                         <?php endif; ?>
                     </div>
+                    <?php if ($isTermRegOpen && $termSemId): ?>
+                        <div class="card-footer bg-light border-top p-3">
+                            <form method="POST" action="admin/manage_enrollments_process.php" class="row g-2 align-items-end">
+                                <input type="hidden" name="csrf_token" value="<?= htmlspecialchars($enrollmentCsrfToken, ENT_QUOTES, 'UTF-8') ?>">
+                                <input type="hidden" name="action" value="add">
+                                <input type="hidden" name="student_id" value="<?= (int)$target_id ?>">
+                                <input type="hidden" name="semester" value="<?= (int)$termSemId ?>">
+                                <input type="hidden" name="return_to" value="user_profile">
+                                <div class="col-md-7 position-relative">
+                                    <label class="form-label small fw-bold mb-1">Quick Add Section for <?= htmlspecialchars($termSemLabel, ENT_QUOTES, 'UTF-8') ?></label>
+                                    <input type="text"
+                                           class="form-control form-control-sm profile-sec-search"
+                                           data-term-idx="<?= (int)$termIdx ?>"
+                                           placeholder="Search CRN, Course ID, Name, or Instructor..."
+                                           autocomplete="off">
+                                    <div class="list-group shadow border position-absolute w-100 profile-sec-results"
+                                         id="profileSecResults<?= (int)$termIdx ?>"
+                                         style="z-index: 1050; max-height: 240px; overflow-y: auto; display: none;"></div>
+                                </div>
+                                <div class="col-md-3">
+                                    <label class="form-label small fw-bold mb-1">CRN</label>
+                                    <input type="number" name="crn" id="profileCrnInput<?= (int)$termIdx ?>" class="form-control form-control-sm" placeholder="CRN" min="1" required>
+                                </div>
+                                <div class="col-md-2 d-grid">
+                                    <button type="submit" class="btn btn-success btn-sm fw-semibold">Enroll</button>
+                                </div>
+                            </form>
+                        </div>
+                    <?php endif; ?>
                 </div>
             <?php endforeach; ?>
+
+            <?php if ($canWriteEnrollment): ?>
+                <!-- Reusable Profile Drop Warning Confirmation Modal -->
+                <div class="modal fade" id="adminProfileDropModal" tabindex="-1" aria-labelledby="adminProfileDropModalLabel" aria-hidden="true">
+                    <div class="modal-dialog modal-dialog-centered">
+                        <div class="modal-content border-danger">
+                            <form method="POST" action="admin/manage_enrollments_process.php">
+                                <input type="hidden" name="csrf_token" value="<?= htmlspecialchars($enrollmentCsrfToken, ENT_QUOTES, 'UTF-8') ?>">
+                                <input type="hidden" name="action" value="drop">
+                                <input type="hidden" name="student_id" id="profileDropStudentId" value="">
+                                <input type="hidden" name="crn" id="profileDropCrn" value="">
+                                <input type="hidden" name="semester" id="profileDropSemesterId" value="">
+                                <input type="hidden" name="return_to" value="user_profile">
+
+                                <div class="modal-header bg-danger text-white">
+                                    <h5 class="modal-title fw-bold" id="adminProfileDropModalLabel">Confirm Course Section Drop</h5>
+                                    <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="Close"></button>
+                                </div>
+                                <div class="modal-body">
+                                    <p class="mb-2">You are about to drop this course section for the student:</p>
+                                    <ul class="list-group list-group-flush border rounded mb-3 small">
+                                        <li class="list-group-item d-flex justify-content-between">
+                                            <span class="text-muted">Student:</span>
+                                            <strong id="profileDropStudentDisplay"></strong>
+                                        </li>
+                                        <li class="list-group-item d-flex justify-content-between">
+                                            <span class="text-muted">Course &amp; CRN:</span>
+                                            <strong id="profileDropCourseDisplay"></strong>
+                                        </li>
+                                        <li class="list-group-item d-flex justify-content-between">
+                                            <span class="text-muted">Semester:</span>
+                                            <strong id="profileDropSemesterDisplay"></strong>
+                                        </li>
+                                    </ul>
+                                    <div class="alert alert-danger mb-0 small fw-semibold">
+                                        Dropping this course will permanently remove the student's attendance records and midterm/final grade data for this section, and notify the student on their dashboard.
+                                    </div>
+                                </div>
+                                <div class="modal-footer">
+                                    <button type="button" class="btn btn-outline-secondary btn-sm" data-bs-dismiss="modal">Cancel</button>
+                                    <button type="submit" class="btn btn-danger btn-sm fw-semibold">Confirm Drop &amp; Clear Records</button>
+                                </div>
+                            </form>
+                        </div>
+                    </div>
+                </div>
+
+                <script>
+                document.addEventListener('DOMContentLoaded', function () {
+                    const profileOpenSections = <?= json_encode($allTermJsonPayloads, JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT) ?>;
+
+                    document.querySelectorAll('.profile-sec-search').forEach(function (inputEl) {
+                        const idx = inputEl.getAttribute('data-term-idx');
+                        const list = profileOpenSections[idx] || [];
+                        const resultsEl = document.getElementById('profileSecResults' + idx);
+                        const crnField = document.getElementById('profileCrnInput' + idx);
+
+                        function renderList(qRaw) {
+                            if (!resultsEl) return;
+                            const q = (qRaw || '').trim().toLowerCase();
+                            const matches = [];
+                            for (let i = 0; i < list.length; i++) {
+                                const sec = list[i];
+                                if (q === '' ||
+                                    String(sec.crn).includes(q) ||
+                                    sec.courseId.toLowerCase().includes(q) ||
+                                    sec.courseName.toLowerCase().includes(q) ||
+                                    sec.instructor.toLowerCase().includes(q)) {
+                                    matches.push(sec);
+                                    if (matches.length >= 15) break;
+                                }
+                            }
+                            resultsEl.replaceChildren();
+                            if (matches.length === 0) {
+                                const d = document.createElement('div');
+                                d.className = 'list-group-item small text-muted';
+                                d.textContent = 'No matching open sections.';
+                                resultsEl.appendChild(d);
+                            } else {
+                                matches.forEach(sec => {
+                                    const btn = document.createElement('button');
+                                    btn.type = 'button';
+                                    btn.className = 'list-group-item list-group-item-action py-1 px-2 text-start small';
+                                    btn.textContent = 'CRN ' + sec.crn + ' — ' + sec.courseId + ' (' + sec.courseName + ') | ' + sec.schedule + ' | ' + sec.seats + ' seats';
+                                    btn.addEventListener('click', function () {
+                                        if (crnField) crnField.value = sec.crn;
+                                        inputEl.value = 'CRN ' + sec.crn + ' — ' + sec.courseId + ': ' + sec.courseName;
+                                        resultsEl.style.display = 'none';
+                                    });
+                                    resultsEl.appendChild(btn);
+                                });
+                            }
+                            resultsEl.style.display = 'block';
+                        }
+
+                        inputEl.addEventListener('focus', function () { renderList(inputEl.value); });
+                        inputEl.addEventListener('input', function () { renderList(inputEl.value); });
+                        document.addEventListener('click', function (e) {
+                            if (resultsEl && !inputEl.contains(e.target) && !resultsEl.contains(e.target)) {
+                                resultsEl.style.display = 'none';
+                            }
+                        });
+                    });
+
+                    const dropModal = document.getElementById('adminProfileDropModal');
+                    if (dropModal) {
+                        dropModal.addEventListener('show.bs.modal', function (event) {
+                            const btn = event.relatedTarget;
+                            if (!btn) return;
+                            const sid = btn.getAttribute('data-student-id') || '';
+                            const sname = btn.getAttribute('data-student-name') || '';
+                            const crn = btn.getAttribute('data-crn') || '';
+                            const course = btn.getAttribute('data-course') || '';
+                            const sem = btn.getAttribute('data-semester') || '';
+                            const semId = btn.getAttribute('data-semester-id') || '';
+
+                            document.getElementById('profileDropStudentId').value = sid;
+                            document.getElementById('profileDropCrn').value = crn;
+                            document.getElementById('profileDropSemesterId').value = semId;
+                            document.getElementById('profileDropStudentDisplay').textContent = sname + ' (ID: ' + sid + ')';
+                            document.getElementById('profileDropCourseDisplay').textContent = course + ' (CRN: ' + crn + ')';
+                            document.getElementById('profileDropSemesterDisplay').textContent = sem;
+                        });
+                    }
+                });
+                </script>
+            <?php endif; ?>
 
         <?php elseif ($adminView === 'grades'): ?>
             <div class="card shadow-sm border-0 mb-4">

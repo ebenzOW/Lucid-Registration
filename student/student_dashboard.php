@@ -15,9 +15,16 @@ require_once '../db_connect.php';
 require_once __DIR__ . '/../includes/ui_helpers.php';
 require_once __DIR__ . '/../includes/student_helpers.php';
 require_once __DIR__ . '/../includes/schedule_helpers.php';
+require_once __DIR__ . '/../includes/enrollment_helpers.php';
 
-// 1. Enforce failed prerequisites and fetch notices
+// 1. Enforce failed prerequisites, fetch enrollment notices, and initialize CSRF
 $notices = checkAndEnforceFailedPrerequisites($conn, $student_id);
+$enrollmentNotices = getUnreadStudentEnrollmentNotices($conn, $student_id);
+$noticeCsrfToken = getCsrfToken('student_notice_csrf');
+
+$flashError = $_SESSION['flash_error'] ?? null;
+$flashSuccess = $_SESSION['flash_success'] ?? null;
+unset($_SESSION['flash_error'], $_SESSION['flash_success']);
 
 // 2. Fetch Student Demographic & Academic Profile
 $profile = getStudentProfile($conn, $student_id);
@@ -94,6 +101,79 @@ function formatSemDate(?string $d): string {
     <?= renderStudentNavbar($conn, $student_id, basename($_SERVER['PHP_SELF'])) ?>
 
     <div class="container mb-5">
+
+        <?php if ($flashSuccess): ?>
+            <div class="alert alert-success alert-dismissible fade show shadow-sm" role="alert">
+                <?= htmlspecialchars($flashSuccess, ENT_QUOTES, 'UTF-8') ?>
+                <button type="button" class="btn-close" data-bs-dismiss="alert" aria-label="Close"></button>
+            </div>
+        <?php endif; ?>
+
+        <?php if ($flashError): ?>
+            <div class="alert alert-danger alert-dismissible fade show shadow-sm" role="alert">
+                <?= htmlspecialchars($flashError, ENT_QUOTES, 'UTF-8') ?>
+                <button type="button" class="btn-close" data-bs-dismiss="alert" aria-label="Close"></button>
+            </div>
+        <?php endif; ?>
+
+        <!-- Schedule & Section Notifications Banner -->
+        <?php if (!empty($enrollmentNotices)): ?>
+            <div class="card border-info border-2 shadow-sm mb-4">
+                <div class="card-header bg-info-subtle py-2 px-3 d-flex flex-wrap justify-content-between align-items-center gap-2">
+                    <h5 class="mb-0 fw-bold text-dark">
+                        <i class="bi bi-bell-fill me-2 text-primary"></i>Schedule &amp; Section Notifications
+                        <span class="badge bg-primary ms-1"><?= count($enrollmentNotices) ?></span>
+                    </h5>
+                    <form method="POST" action="dismiss_notice_action.php" class="m-0">
+                        <input type="hidden" name="csrf_token" value="<?= escapeHtml($noticeCsrfToken) ?>">
+                        <input type="hidden" name="action" value="dismiss_all">
+                        <button type="submit" class="btn btn-sm btn-outline-dark">Dismiss All</button>
+                    </form>
+                </div>
+                <ul class="list-group list-group-flush">
+                    <?php foreach ($enrollmentNotices as $en):
+                        $act = (string)$en['Action_Type'];
+                        if ($act === 'Added') {
+                            $badgeClass = 'bg-success';
+                            $badgeLabel = 'Added by Admin';
+                        } elseif ($act === 'Dropped') {
+                            $badgeClass = 'bg-danger';
+                            $badgeLabel = 'Dropped by Admin';
+                        } else {
+                            $badgeClass = 'bg-warning text-dark';
+                            $badgeLabel = 'Section Cancelled';
+                        }
+                        $createdFmt = !empty($en['Created_At']) ? date('M j, Y g:i A', strtotime((string)$en['Created_At'])) : '';
+                    ?>
+                        <li class="list-group-item d-flex flex-wrap justify-content-between align-items-start gap-2 py-3">
+                            <div>
+                                <div class="d-flex flex-wrap align-items-center gap-2 mb-1">
+                                    <span class="badge <?= $badgeClass ?>"><?= htmlspecialchars($badgeLabel, ENT_QUOTES, 'UTF-8') ?></span>
+                                    <strong>
+                                        <?= htmlspecialchars($en['Course_ID'] . ' — ' . $en['Course_Name'], ENT_QUOTES, 'UTF-8') ?>
+                                    </strong>
+                                    <span class="text-muted small">
+                                        (Sec <?= htmlspecialchars((string)$en['Section_Number'], ENT_QUOTES, 'UTF-8') ?> &bull; CRN <?= (int)$en['CRN'] ?> &bull; <?= htmlspecialchars($en['Semester_Name'] . ' ' . $en['Semester_Year'], ENT_QUOTES, 'UTF-8') ?>)
+                                    </span>
+                                </div>
+                                <?php if (!empty($en['Reason'])): ?>
+                                    <div class="small text-secondary mb-1"><?= htmlspecialchars($en['Reason'], ENT_QUOTES, 'UTF-8') ?></div>
+                                <?php endif; ?>
+                                <?php if ($createdFmt !== ''): ?>
+                                    <div class="text-muted" style="font-size: 0.78rem;">Recorded: <?= htmlspecialchars($createdFmt, ENT_QUOTES, 'UTF-8') ?></div>
+                                <?php endif; ?>
+                            </div>
+                            <form method="POST" action="dismiss_notice_action.php" class="m-0">
+                                <input type="hidden" name="csrf_token" value="<?= escapeHtml($noticeCsrfToken) ?>">
+                                <input type="hidden" name="action" value="dismiss_one">
+                                <input type="hidden" name="notice_id" value="<?= (int)$en['Notice_ID'] ?>">
+                                <button type="submit" class="btn btn-sm btn-outline-secondary">Dismiss</button>
+                            </form>
+                        </li>
+                    <?php endforeach; ?>
+                </ul>
+            </div>
+        <?php endif; ?>
 
         <!-- Prerequisite Auto-Drop Enforcement Banner -->
         <?php if (!empty($notices)): ?>
