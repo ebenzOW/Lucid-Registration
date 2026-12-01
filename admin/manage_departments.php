@@ -44,16 +44,7 @@ try {
 
     //Fetch available office and chair choices for the Create/Edit popup.
     if ($canWrite) {
-        $officeStmt = $conn->prepare("
-            SELECT o.Office_ID, b.Building_Name, r.Room_NO
-            FROM OFFICE o
-            JOIN ROOM r ON o.Office_ID = r.Room_ID
-            JOIN BUILDING b ON r.Building_ID = b.Building_ID
-            ORDER BY b.Building_Name ASC, r.Room_NO ASC
-        ");
-        $officeStmt->execute();
-        $offices = $officeStmt->get_result()->fetch_all(MYSQLI_ASSOC);
-        $officeStmt->close();
+        $offices = getAllOfficesWithDepartmentUsage($conn);
 
         // Build per-department roster map so Chair selection is strictly limited to eligible Full-Time roster faculty.
         $rosterMapStmt = $conn->prepare("
@@ -207,9 +198,14 @@ try {
                                     <label for="department-office" class="form-label">Office (optional)</label>
                                     <select id="department-office" name="office_id" class="form-select">
                                         <option value="">No office assigned</option>
-                                        <?php foreach ($offices as $office): ?>
-                                            <option value="<?= escapeHtml($office['Office_ID']) ?>">
-                                                <?= escapeHtml($office['Building_Name'] . ' ' . $office['Room_NO'] . ' (' . $office['Office_ID'] . ')') ?>
+                                        <?php foreach ($offices as $office):
+                                            $baseLabel = $office['Building_Name'] . ' ' . $office['Room_NO'] . ' (' . $office['Office_ID'] . ')';
+                                        ?>
+                                            <option value="<?= escapeHtml($office['Office_ID']) ?>"
+                                                    data-base-label="<?= escapeHtml($baseLabel) ?>"
+                                                    data-assigned-dept-id="<?= !empty($office['Assigned_Department_ID']) ? (int)$office['Assigned_Department_ID'] : '' ?>"
+                                                    data-assigned-dept-name="<?= escapeHtml($office['Assigned_Department_Name'] ?? '') ?>">
+                                                <?= escapeHtml($baseLabel) ?>
                                             </option>
                                         <?php endforeach; ?>
                                     </select>
@@ -296,6 +292,22 @@ try {
                     : 'No faculty are on this department\u2019s roster yet. Open the department details page to assign faculty first.';
             }
 
+            function updateOfficeSelect(currentDeptId) {
+                const officeSelect = document.getElementById('department-office');
+                if (!officeSelect) return;
+                Array.from(officeSelect.options).forEach(function (opt) {
+                    if (!opt.value) return;
+                    const baseLabel = opt.dataset.baseLabel || opt.textContent;
+                    const assignedId = opt.dataset.assignedDeptId || '';
+                    const assignedName = opt.dataset.assignedDeptName || '';
+                    const claimedByOther = Boolean(assignedId) && (!currentDeptId || String(assignedId) !== String(currentDeptId));
+                    opt.disabled = claimedByOther;
+                    opt.textContent = claimedByOther
+                        ? (baseLabel + ' (Assigned to ' + assignedName + ')')
+                        : baseLabel;
+                });
+            }
+
             const departmentModal = document.getElementById('departmentFormModal');
             departmentModal.addEventListener('show.bs.modal', function (event) {
                 const button = event.relatedTarget;
@@ -309,13 +321,16 @@ try {
                 document.getElementById('department-save').textContent = isEdit ? 'Save Changes' : 'Create Department';
 
                 if (isEdit) {
-                    document.getElementById('department-id').value = button.dataset.departmentId;
+                    const deptId = button.dataset.departmentId;
+                    document.getElementById('department-id').value = deptId;
                     document.getElementById('department-name').value = button.dataset.name;
                     document.getElementById('department-email').value = button.dataset.email;
                     document.getElementById('department-phone').value = button.dataset.phone;
+                    updateOfficeSelect(deptId);
                     document.getElementById('department-office').value = button.dataset.officeId || '';
-                    populateChairSelect(button.dataset.departmentId, button.dataset.chairId);
+                    populateChairSelect(deptId, button.dataset.chairId);
                 } else {
+                    updateOfficeSelect(null);
                     populateChairSelect(null, '');
                 }
             });

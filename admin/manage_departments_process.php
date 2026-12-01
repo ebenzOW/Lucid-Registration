@@ -11,6 +11,7 @@
 ob_start();
 require_once 'admin_guard.php';
 require_once '../db_connect.php';
+require_once __DIR__ . '/../includes/department_helpers.php';
 require_once __DIR__ . '/../includes/audit_helpers.php';
 
 if ($_SERVER["REQUEST_METHOD"] !== "POST") {
@@ -31,18 +32,6 @@ if (
     (in_array($action, $rosterAndManagerActions, true) || ($action === 'update' && ($_POST['return_to'] ?? '') === 'details'))
 ) {
     $redirectUrl = 'admin_department_details.php?department_id=' . (int)$departmentId;
-}
-
-/**
- * Helper: verify that a faculty member belongs to the specified department's roster.
- */
-function isFacultyInDepartmentRoster(mysqli $conn, int $departmentId, int $facultyId): bool {
-    $stmt = $conn->prepare('SELECT 1 FROM DEPARTMENT_ROSTER WHERE Department_ID = ? AND Faculty_ID = ?');
-    $stmt->bind_param('ii', $departmentId, $facultyId);
-    $stmt->execute();
-    $found = $stmt->get_result()->fetch_row() !== null;
-    $stmt->close();
-    return $found;
 }
 
 try {
@@ -111,6 +100,27 @@ try {
             if ($alreadyExists) {
                 throw new DomainException('That Department ID is already in use. Choose a different ID.');
             }
+
+            if ($officeId !== null) {
+                $officeChk = $conn->prepare('SELECT Office_ID FROM OFFICE WHERE Office_ID = ? FOR UPDATE');
+                $officeChk->bind_param('s', $officeId);
+                $officeChk->execute();
+                $officeExists = $officeChk->get_result()->fetch_assoc();
+                $officeChk->close();
+                if (!$officeExists) {
+                    throw new DomainException("Selected office '{$officeId}' does not exist.");
+                }
+
+                $officeUseStmt = $conn->prepare('SELECT Department_Name FROM DEPARTMENT WHERE Office_ID = ? FOR UPDATE');
+                $officeUseStmt->bind_param('s', $officeId);
+                $officeUseStmt->execute();
+                $existingDept = $officeUseStmt->get_result()->fetch_assoc();
+                $officeUseStmt->close();
+                if ($existingDept) {
+                    throw new DomainException("Office {$officeId} is already assigned to {$existingDept['Department_Name']}. Each office may belong to at most one department.");
+                }
+            }
+
             $stmt = $conn->prepare('INSERT INTO DEPARTMENT
                 (Department_ID, Department_Name, Department_Email, Department_Phone, Office_ID, Chair_ID)
                 VALUES (?, ?, ?, ?, ?, ?)');
@@ -142,6 +152,26 @@ try {
             $stmt->close();
             if (!$deptExisting) {
                 throw new DomainException('That department does not exist.');
+            }
+
+            if ($officeId !== null) {
+                $officeChk = $conn->prepare('SELECT Office_ID FROM OFFICE WHERE Office_ID = ? FOR UPDATE');
+                $officeChk->bind_param('s', $officeId);
+                $officeChk->execute();
+                $officeExists = $officeChk->get_result()->fetch_assoc();
+                $officeChk->close();
+                if (!$officeExists) {
+                    throw new DomainException("Selected office '{$officeId}' does not exist.");
+                }
+
+                $officeUseStmt = $conn->prepare('SELECT Department_Name FROM DEPARTMENT WHERE Office_ID = ? AND Department_ID <> ? FOR UPDATE');
+                $officeUseStmt->bind_param('si', $officeId, $departmentId);
+                $officeUseStmt->execute();
+                $existingDept = $officeUseStmt->get_result()->fetch_assoc();
+                $officeUseStmt->close();
+                if ($existingDept) {
+                    throw new DomainException("Office {$officeId} is already assigned to {$existingDept['Department_Name']}. Each office may belong to at most one department.");
+                }
             }
 
             if ($chairId !== null) {

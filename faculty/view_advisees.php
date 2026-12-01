@@ -31,7 +31,7 @@ $advisees = getFacultyAdvisees($conn, $faculty_id);
                 <h2 class="fw-bold mb-1">View Advisees</h2>
                 <p class="text-secondary mb-0">Review your assigned students and open their degree audits.</p>
             </div>
-            <a href="dashboard.php" class="btn btn-outline-secondary btn-sm">&larr; Back to Dashboard</a>
+            <a href="faculty_dashboard.php" class="btn btn-outline-secondary btn-sm">&larr; Back to Dashboard</a>
         </div>
 
         <!-- Assigned Academic Advisees Table -->
