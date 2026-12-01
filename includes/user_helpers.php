@@ -439,8 +439,18 @@ function createFaculty(mysqli $conn, int $userID, array $data): void
 
 function createStatDept(mysqli $conn, int $userID, array $data = []): void
 {
-    $colCheck = $conn->query("SHOW COLUMNS FROM STAT_DEPT LIKE 'Employment_Status'");
-    if ($colCheck && $colCheck->num_rows > 0) {
+    $colStmt = $conn->prepare("
+        SELECT COUNT(*) AS cnt
+        FROM INFORMATION_SCHEMA.COLUMNS
+        WHERE TABLE_SCHEMA = DATABASE()
+          AND TABLE_NAME = 'STAT_DEPT'
+          AND COLUMN_NAME = 'Employment_Status'
+    ");
+    $colStmt->execute();
+    $hasEmpStatus = ((int)($colStmt->get_result()->fetch_assoc()['cnt'] ?? 0) > 0);
+    $colStmt->close();
+
+    if ($hasEmpStatus) {
         $stmt = $conn->prepare("INSERT INTO STAT_DEPT (Stat_ID, Employment_Status) VALUES (?, 'Full-Time')");
         $stmt->bind_param("i", $userID);
     } else {

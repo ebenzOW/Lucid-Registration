@@ -26,6 +26,11 @@ require_once __DIR__ . '/includes/user_helpers.php';
 require_once __DIR__ . '/includes/student_helpers.php';
 require_once __DIR__ . '/includes/faculty_helpers.php';
 require_once __DIR__ . '/includes/schedule_helpers.php';
+require_once __DIR__ . '/includes/enrollment_helpers.php';
+
+$flashSuccess = $_SESSION['success_message'] ?? null;
+$flashError   = $_SESSION['error_message'] ?? null;
+unset($_SESSION['success_message'], $_SESSION['error_message']);
 
 $target_id = isset($_GET['user_id']) ? (int)$_GET['user_id'] : $viewer_id;
 
@@ -99,7 +104,13 @@ $springSchedule   = null;
 $attRecords       = null;
 $transcriptData   = null;
 $auditData        = null;
-$studentHolds     = [];
+$studentHolds        = [];
+$currentSemInfo      = $activeTerms['current'];
+$upcomingSemInfo     = $activeTerms['upcoming'];
+$adminSecurityLevel  = ($viewer_type === 'Admin') ? (getAdminSecurityLevel($conn, $viewer_id) ?? (int)($_SESSION['Security_Level'] ?? 1)) : 0;
+$adminEnrollmentCsrf = ($viewer_type === 'Admin') ? getCsrfToken('admin_enrollment_csrf') : '';
+$currentOpenSections  = [];
+$upcomingOpenSections = [];
 
 if ($target_type === 'Student') {
     $studentData = getStudentProfileDetails($conn, $target_id);
@@ -128,6 +139,14 @@ if ($target_type === 'Student') {
         if (in_array($adminView, ['enrollment', 'grades'], true)) {
             $fallSchedule   = $currentSemId ? getStudentScheduleBySemester($conn, $target_id, $currentSemId) : ['courses' => [], 'total_credits' => 0];
             $springSchedule = $upcomingSemId ? getStudentScheduleBySemester($conn, $target_id, $upcomingSemId) : ['courses' => [], 'total_credits' => 0];
+            if ($adminView === 'enrollment' && $adminSecurityLevel >= 2) {
+                if ($currentSemId && !empty($currentSemInfo['is_reg_open'])) {
+                    $currentOpenSections = searchMasterSchedule($conn, ['semester_id' => $currentSemId, 'status' => 'Active']);
+                }
+                if ($upcomingSemId && !empty($upcomingSemInfo['is_reg_open'])) {
+                    $upcomingOpenSections = searchMasterSchedule($conn, ['semester_id' => $upcomingSemId, 'status' => 'Active']);
+                }
+            }
         } elseif ($adminView === 'attendance') {
             $attRecords = $currentSemId ? getStudentAttendanceRecords($conn, $target_id, $currentSemId) : [];
         } elseif ($adminView === 'transcript') {
@@ -204,6 +223,19 @@ $initials = strtoupper(substr($user['User_FName'] ?? '', 0, 1) . substr($user['U
     </nav>
 
     <div class="container-fluid px-lg-5 mb-5">
+        <?php if (!empty($flashSuccess)): ?>
+            <div class="alert alert-success alert-dismissible fade show shadow-sm" role="alert">
+                <strong>Success:</strong> <?= htmlspecialchars($flashSuccess, ENT_QUOTES, 'UTF-8') ?>
+                <button type="button" class="btn-close" data-bs-dismiss="alert" aria-label="Close"></button>
+            </div>
+        <?php endif; ?>
+        <?php if (!empty($flashError)): ?>
+            <div class="alert alert-danger alert-dismissible fade show shadow-sm" role="alert">
+                <strong>Enrollment Error:</strong> <?= htmlspecialchars($flashError, ENT_QUOTES, 'UTF-8') ?>
+                <button type="button" class="btn-close" data-bs-dismiss="alert" aria-label="Close"></button>
+            </div>
+        <?php endif; ?>
+
         <?php if ($target_type === 'Student' && $viewer_type === 'Admin'): ?>
             <?php require __DIR__ . '/includes/partials/admin_student_workspace.php'; ?>
         <?php else: ?>

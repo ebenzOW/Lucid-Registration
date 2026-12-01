@@ -99,8 +99,8 @@ function getFacultyProfileDetails(mysqli $conn, int $faculty_id, bool $includeAd
 
     $secCountStmt = $conn->prepare("
         SELECT
-            (SELECT COUNT(*) FROM COURSE_SECTIONS WHERE Faculty_ID = ? AND Semester_ID = ?) AS current_load,
-            (SELECT COUNT(*) FROM COURSE_SECTIONS WHERE Faculty_ID = ? AND Semester_ID = ?) AS upcoming_load
+            (SELECT COUNT(*) FROM COURSE_SECTIONS WHERE Faculty_ID = ? AND Semester_ID = ? AND COALESCE(Status, 'Active') <> 'Cancelled') AS current_load,
+            (SELECT COUNT(*) FROM COURSE_SECTIONS WHERE Faculty_ID = ? AND Semester_ID = ? AND COALESCE(Status, 'Active') <> 'Cancelled') AS upcoming_load
     ");
     $secCountStmt->bind_param("iiii", $faculty_id, $curParam, $faculty_id, $upcParam);
     $secCountStmt->execute();
@@ -461,7 +461,7 @@ function getEligibleProfessorsForSection(
         FROM COURSE_SECTIONS cs
         WHERE cs.Faculty_ID = ?
           AND cs.Semester_ID = ?
-          AND COALESCE(cs.Status, 'Active') = 'Active'
+          AND COALESCE(cs.Status, 'Active') <> 'Cancelled'
     ";
     if ($exclude_crn !== null) {
         $loadSql .= " AND cs.CRN != ?";
@@ -471,13 +471,18 @@ function getEligibleProfessorsForSection(
     $conflictSql = "
         SELECT 1
         FROM COURSE_SECTIONS cs
-        JOIN TIME_SLOT ts ON cs.Time_Slot_ID = ts.Time_Slot_ID
-        JOIN TIME_SLOT_DAY tsd ON ts.Time_Slot_ID = tsd.Time_Slot_ID
+        JOIN TIME_SLOT ts_exist ON cs.Time_Slot_ID = ts_exist.Time_Slot_ID
+        JOIN PERIOD p_exist ON ts_exist.Period_ID = p_exist.Period_ID
+        JOIN TIME_SLOT_DAY tsd_exist ON ts_exist.Time_Slot_ID = tsd_exist.Time_Slot_ID
+        JOIN TIME_SLOT ts_target ON ts_target.Time_Slot_ID = ?
+        JOIN PERIOD p_target ON ts_target.Period_ID = p_target.Period_ID
+        JOIN TIME_SLOT_DAY tsd_target ON ts_target.Time_Slot_ID = tsd_target.Time_Slot_ID
         WHERE cs.Faculty_ID = ?
           AND cs.Semester_ID = ?
-          AND COALESCE(cs.Status, 'Active') = 'Active'
-          AND ts.Period_ID = (SELECT Period_ID FROM TIME_SLOT WHERE Time_Slot_ID = ?)
-          AND tsd.Day_ID IN (SELECT Day_ID FROM TIME_SLOT_DAY WHERE Time_Slot_ID = ?)
+          AND COALESCE(cs.Status, 'Active') <> 'Cancelled'
+          AND tsd_exist.Day_ID = tsd_target.Day_ID
+          AND p_exist.Start_Time < p_target.End_Time
+          AND p_exist.End_Time > p_target.Start_Time
     ";
     if ($exclude_crn !== null) {
         $conflictSql .= " AND cs.CRN != ?";
@@ -504,9 +509,9 @@ function getEligibleProfessorsForSection(
 
         // Conflict check
         if ($exclude_crn !== null) {
-            $conflictStmt->bind_param("iiiii", $fid, $semester_id, $time_slot_id, $time_slot_id, $exclude_crn);
+            $conflictStmt->bind_param("iiii", $time_slot_id, $fid, $semester_id, $exclude_crn);
         } else {
-            $conflictStmt->bind_param("iiii", $fid, $semester_id, $time_slot_id, $time_slot_id);
+            $conflictStmt->bind_param("iii", $time_slot_id, $fid, $semester_id);
         }
         $conflictStmt->execute();
         $hasConflict = (bool)$conflictStmt->get_result()->fetch_row();
@@ -564,13 +569,18 @@ function getEligibleRoomsForSection(
     $conflictSql = "
         SELECT 1
         FROM COURSE_SECTIONS cs
-        JOIN TIME_SLOT ts ON cs.Time_Slot_ID = ts.Time_Slot_ID
-        JOIN TIME_SLOT_DAY tsd ON ts.Time_Slot_ID = tsd.Time_Slot_ID
+        JOIN TIME_SLOT ts_exist ON cs.Time_Slot_ID = ts_exist.Time_Slot_ID
+        JOIN PERIOD p_exist ON ts_exist.Period_ID = p_exist.Period_ID
+        JOIN TIME_SLOT_DAY tsd_exist ON ts_exist.Time_Slot_ID = tsd_exist.Time_Slot_ID
+        JOIN TIME_SLOT ts_target ON ts_target.Time_Slot_ID = ?
+        JOIN PERIOD p_target ON ts_target.Period_ID = p_target.Period_ID
+        JOIN TIME_SLOT_DAY tsd_target ON ts_target.Time_Slot_ID = tsd_target.Time_Slot_ID
         WHERE cs.Room_ID = ?
           AND cs.Semester_ID = ?
-          AND COALESCE(cs.Status, 'Active') = 'Active'
-          AND ts.Period_ID = (SELECT Period_ID FROM TIME_SLOT WHERE Time_Slot_ID = ?)
-          AND tsd.Day_ID IN (SELECT Day_ID FROM TIME_SLOT_DAY WHERE Time_Slot_ID = ?)
+          AND COALESCE(cs.Status, 'Active') <> 'Cancelled'
+          AND tsd_exist.Day_ID = tsd_target.Day_ID
+          AND p_exist.Start_Time < p_target.End_Time
+          AND p_exist.End_Time > p_target.Start_Time
     ";
     if ($exclude_crn !== null) {
         $conflictSql .= " AND cs.CRN != ?";
@@ -585,9 +595,9 @@ function getEligibleRoomsForSection(
         $isCurrent = ($current_room_id !== null && strcasecmp($rid, $current_room_id) === 0);
 
         if ($exclude_crn !== null) {
-            $conflictStmt->bind_param("siiii", $rid, $semester_id, $time_slot_id, $time_slot_id, $exclude_crn);
+            $conflictStmt->bind_param("isii", $time_slot_id, $rid, $semester_id, $exclude_crn);
         } else {
-            $conflictStmt->bind_param("siii", $rid, $semester_id, $time_slot_id, $time_slot_id);
+            $conflictStmt->bind_param("isi", $time_slot_id, $rid, $semester_id);
         }
         $conflictStmt->execute();
         $hasConflict = (bool)$conflictStmt->get_result()->fetch_row();

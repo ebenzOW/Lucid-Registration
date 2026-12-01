@@ -43,9 +43,10 @@ try {
 
         // 2. Lock and validate Faculty exists and is Full-Time
         $facStmt = $conn->prepare("
-            SELECT f.Faculty_ID, f.Faculty_Type, u.User_FName, u.User_LName
+            SELECT f.Faculty_ID, f.Faculty_Type, ftf.Faculty_ID AS FT_ID, u.User_FName, u.User_LName
             FROM FACULTY f
             JOIN `USER` u ON f.Faculty_ID = u.User_ID
+            LEFT JOIN FULL_TIME_FACULTY ftf ON f.Faculty_ID = ftf.Faculty_ID
             WHERE f.Faculty_ID = ?
             FOR UPDATE
         ");
@@ -58,7 +59,7 @@ try {
             throw new Exception("Selected faculty member (ID: {$faculty_id}) does not exist in the database.");
         }
 
-        if ($faculty['Faculty_Type'] !== 'Full-Time') {
+        if ($faculty['Faculty_Type'] !== 'Full-Time' || $faculty['FT_ID'] === null) {
             throw new Exception("Part-Time faculty are strictly prohibited from advising students per university regulations.");
         }
 
@@ -198,9 +199,10 @@ try {
 
         // 2. Lock faculty row
         $facStmt = $conn->prepare("
-            SELECT f.Faculty_ID, f.Faculty_Type, u.User_FName, u.User_LName
+            SELECT f.Faculty_ID, f.Faculty_Type, ftf.Faculty_ID AS FT_ID, u.User_FName, u.User_LName
             FROM FACULTY f
             JOIN `USER` u ON f.Faculty_ID = u.User_ID
+            LEFT JOIN FULL_TIME_FACULTY ftf ON f.Faculty_ID = ftf.Faculty_ID
             WHERE f.Faculty_ID = ?
             FOR UPDATE
         ");
@@ -213,7 +215,7 @@ try {
             throw new Exception("Selected faculty member (ID: {$faculty_id}) does not exist.");
         }
 
-        if ($faculty['Faculty_Type'] !== 'Full-Time') {
+        if ($faculty['Faculty_Type'] !== 'Full-Time' || $faculty['FT_ID'] === null) {
             throw new Exception("Part-Time faculty are strictly prohibited from advising students per university regulations.");
         }
 

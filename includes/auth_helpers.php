@@ -89,3 +89,37 @@ function requireAdminWriteAccess(): void {
         throw new Exception("Unauthorized: Administrator write access level 2+ required.");
     }
 }
+
+/**
+ * Retrieve or initialize a per-session CSRF token for a given scope key.
+ */
+function getCsrfToken(string $sessionKey = 'csrf_token'): string {
+    if (session_status() === PHP_SESSION_NONE) {
+        session_start();
+    }
+    if (empty($_SESSION[$sessionKey]) || !is_string($_SESSION[$sessionKey])) {
+        $_SESSION[$sessionKey] = bin2hex(random_bytes(32));
+    }
+    return $_SESSION[$sessionKey];
+}
+
+/**
+ * Constant-time CSRF validation using hash_equals().
+ */
+function verifyCsrfToken(string $sessionKey = 'csrf_token', ?string $submittedToken = null): bool {
+    if (session_status() === PHP_SESSION_NONE) {
+        session_start();
+    }
+    $expected = (string)($_SESSION[$sessionKey] ?? '');
+    $submitted = $submittedToken !== null ? (string)$submittedToken : (string)($_POST['csrf_token'] ?? '');
+    return ($expected !== '' && $submitted !== '' && hash_equals($expected, $submitted));
+}
+
+/**
+ * Require a valid CSRF token or throw an Exception.
+ */
+function requireValidCsrfToken(string $sessionKey = 'csrf_token', ?string $submittedToken = null): void {
+    if (!verifyCsrfToken($sessionKey, $submittedToken)) {
+        throw new Exception("Your security token expired or was invalid. Please refresh the page and try again.");
+    }
+}

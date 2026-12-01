@@ -40,7 +40,9 @@ function getStatDepartmentProfile(mysqli $conn, int $stat_id): ?array {
  * Only call with static SQL queries defined in this helper file.
  */
 function getStatCategoryCounts(mysqli $conn, string $sql): array {
-    $result = $conn->query($sql);
+    $stmt = $conn->prepare($sql);
+    $stmt->execute();
+    $result = $stmt->get_result();
     $rows = [];
     while ($row = $result->fetch_assoc()) {
         $rows[] = [
@@ -48,7 +50,7 @@ function getStatCategoryCounts(mysqli $conn, string $sql): array {
             'count' => (int)$row['total'],
         ];
     }
-    $result->free();
+    $stmt->close();
     return $rows;
 }
 
@@ -58,13 +60,16 @@ function getStatCategoryCounts(mysqli $conn, string $sql): array {
  */
 function getStatDepartmentDashboardData(mysqli $conn): array {
     // School-wide summary cards.
-    $summary = $conn->query("
+    $sumStmt = $conn->prepare("
         SELECT
             (SELECT COUNT(*) FROM STUDENT) AS students,
             (SELECT COUNT(*) FROM FACULTY) AS faculty,
             (SELECT COUNT(*) FROM DEPARTMENT) AS departments,
             (SELECT COUNT(*) FROM MAJORS) AS majors
-    ")->fetch_assoc();
+    ");
+    $sumStmt->execute();
+    $summary = $sumStmt->get_result()->fetch_assoc();
+    $sumStmt->close();
 
     // Gender reflects the value saved in USER, including unspecified entries.
     $gender = getStatCategoryCounts($conn, "

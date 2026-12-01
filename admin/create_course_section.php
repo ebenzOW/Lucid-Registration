@@ -62,46 +62,9 @@ $facultyStmt->execute();
 $facultyMembers = $facultyStmt->get_result()->fetch_all(MYSQLI_ASSOC);
 $facultyStmt->close();
 
-// 4. Fetch Active Time Slots & Build Overlap Conflict Map
-$tsStmt = $conn->prepare("
-    SELECT ts.Time_Slot_ID, ts.Time_Slot_Day, p.Start_Time, p.End_Time
-    FROM TIME_SLOT ts
-    JOIN PERIOD p ON ts.Period_ID = p.Period_ID
-    WHERE (ts.Time_Slot_ID BETWEEN 101 AND 116) OR ts.Time_Slot_Day = 'Friday'
-    ORDER BY ts.Time_Slot_ID ASC
-");
-$tsStmt->execute();
-$timeSlots = $tsStmt->get_result()->fetch_all(MYSQLI_ASSOC);
-$tsStmt->close();
-
-$tsMapStmt = $conn->prepare("
-    SELECT ts.Time_Slot_ID, ts.Period_ID, tsd.Day_ID
-    FROM TIME_SLOT ts
-    JOIN TIME_SLOT_DAY tsd ON ts.Time_Slot_ID = tsd.Time_Slot_ID
-    WHERE (ts.Time_Slot_ID BETWEEN 101 AND 116) OR ts.Time_Slot_Day = 'Friday'
-");
-$tsMapStmt->execute();
-$tsDayRows = $tsMapStmt->get_result()->fetch_all(MYSQLI_ASSOC);
-$tsMapStmt->close();
-
-$slotDetails = [];
-foreach ($tsDayRows as $row) {
-    $sid = (int)$row['Time_Slot_ID'];
-    $slotDetails[$sid]['period'] = (int)$row['Period_ID'];
-    $slotDetails[$sid]['days'][] = (int)$row['Day_ID'];
-}
-
-$timeSlotConflicts = [];
-foreach ($slotDetails as $slotA => $detA) {
-    $timeSlotConflicts[$slotA] = [];
-    foreach ($slotDetails as $slotB => $detB) {
-        if ($detA['period'] === $detB['period']) {
-            if (!empty(array_intersect($detA['days'], $detB['days']))) {
-                $timeSlotConflicts[$slotA][] = (int)$slotB;
-            }
-        }
-    }
-}
+// 4. Fetch All University Time Slots & True-Overlap Conflict Map
+$timeSlots = getAllTimeSlots($conn);
+$timeSlotConflicts = getTimeSlotConflictMap($conn);
 
 // 5. Fetch Classrooms (Lecture & Lab)
 $roomStmt = $conn->prepare("
@@ -124,7 +87,7 @@ $secStmt = $conn->prepare("
     FROM COURSE_SECTIONS cs
     JOIN SEMESTER s ON cs.Semester_ID = s.Semester_ID
     WHERE s.Start_Date > CURRENT_DATE()
-      AND COALESCE(cs.Status, 'Active') = 'Active'
+      AND COALESCE(cs.Status, 'Active') <> 'Cancelled'
 ");
 $secStmt->execute();
 $existingSections = $secStmt->get_result()->fetch_all(MYSQLI_ASSOC);
@@ -234,6 +197,7 @@ foreach ($rooms as $r) {
         <div class="card shadow-sm border-0">
             <div class="card-body p-4 bg-white rounded-3">
                 <form action="create_course_section_process.php" method="POST" id="createSectionForm">
+                    <input type="hidden" name="csrf_token" value="<?= htmlspecialchars(getCsrfToken('admin_create_section_csrf'), ENT_QUOTES, 'UTF-8') ?>">
 
                     <h5 class="fw-bold text-dark border-bottom pb-2 mb-3">Course Section Parameters</h5>
 
@@ -300,12 +264,9 @@ foreach ($rooms as $r) {
                             </label>
                             <select name="time_slot_id" id="time_slot_id" class="form-select" required>
                                 <option value="">Select Bell Time Slot</option>
-                                <?php foreach ($timeSlots as $ts): 
-                                    $startTime = date('g:i A', strtotime($ts['Start_Time']));
-                                    $endTime = date('g:i A', strtotime($ts['End_Time']));
-                                ?>
+                                <?php foreach ($timeSlots as $ts): ?>
                                     <option value="<?= (int)$ts['Time_Slot_ID'] ?>">
-                                        Slot <?= (int)$ts['Time_Slot_ID'] ?>: <?= htmlspecialchars($ts['Time_Slot_Day'] . ' ' . $startTime . ' - ' . $endTime, ENT_QUOTES, 'UTF-8') ?>
+                                        <?= htmlspecialchars(formatTimeSlotOptionLabel($ts), ENT_QUOTES, 'UTF-8') ?>
                                     </option>
                                 <?php endforeach; ?>
                             </select>

@@ -46,22 +46,7 @@ if ($departmentId === false || $departmentId === null) {
 } else {
     try {
         // Fetch department information including office and chair name.
-        $deptStmt = $conn->prepare("
-            SELECT d.Department_ID, d.Department_Name, d.Department_Email,
-                   d.Department_Phone, d.Office_ID, d.Chair_ID,
-                   b.Building_Name AS Office_Building, r.Room_NO AS Office_Room,
-                   CONCAT(cu.User_FName, ' ', cu.User_LName) AS Chair_Name
-            FROM DEPARTMENT d
-            LEFT JOIN OFFICE o ON d.Office_ID = o.Office_ID
-            LEFT JOIN ROOM r ON o.Office_ID = r.Room_ID
-            LEFT JOIN BUILDING b ON r.Building_ID = b.Building_ID
-            LEFT JOIN `USER` cu ON d.Chair_ID = cu.User_ID
-            WHERE d.Department_ID = ?
-        ");
-        $deptStmt->bind_param('i', $departmentId);
-        $deptStmt->execute();
-        $department = $deptStmt->get_result()->fetch_assoc();
-        $deptStmt->close();
+        $department = getDepartmentDetailsById($conn, $departmentId);
 
         if (!$department) {
             http_response_code(404);
@@ -73,76 +58,13 @@ if ($departmentId === false || $departmentId === null) {
             $majorRequiredCourses = getMajorRequiredCoursesByDepartment($conn, $departmentId);
             $minorRequiredCourses = getMinorRequiredCoursesByDepartment($conn, $departmentId);
 
-            // Fetch current Department Roster members (used for Roster Card AND Chair/Position dropdowns).
-            $rosterStmt = $conn->prepare("
-                SELECT dr.Faculty_ID, dr.Date_of_Assignment, dr.Percent_Time,
-                       f.Faculty_Type, f.Rank, f.Specialty,
-                       ftf.Faculty_ID AS FT_ID,
-                       u.User_FName, u.User_LName, l.User_Email,
-                       dm.Role AS Manager_Role,
-                       other_d.Department_Name AS Other_Chair_Dept
-                FROM DEPARTMENT_ROSTER dr
-                JOIN FACULTY f ON dr.Faculty_ID = f.Faculty_ID
-                LEFT JOIN FULL_TIME_FACULTY ftf ON f.Faculty_ID = ftf.Faculty_ID
-                JOIN `USER` u ON f.Faculty_ID = u.User_ID
-                LEFT JOIN LOGIN l ON u.User_ID = l.User_ID
-                LEFT JOIN DEPARTMENT_MANAGERS dm
-                    ON dm.Department_ID = dr.Department_ID AND dm.Faculty_ID = dr.Faculty_ID
-                LEFT JOIN DEPARTMENT other_d
-                    ON other_d.Chair_ID = f.Faculty_ID AND other_d.Department_ID <> dr.Department_ID
-                WHERE dr.Department_ID = ?
-                ORDER BY u.User_LName ASC, u.User_FName ASC
-            ");
-            $rosterStmt->bind_param('i', $departmentId);
-            $rosterStmt->execute();
-            $rosterMembers = $rosterStmt->get_result()->fetch_all(MYSQLI_ASSOC);
-            $rosterStmt->close();
-
-            // Fetch other Department Positions (DEPARTMENT_MANAGERS, excluding synced Chair role).
-            $mgrStmt = $conn->prepare("
-                SELECT dm.Faculty_ID, dm.Role, f.Rank, f.Faculty_Type,
-                       u.User_FName, u.User_LName
-                FROM DEPARTMENT_MANAGERS dm
-                JOIN FACULTY f ON dm.Faculty_ID = f.Faculty_ID
-                JOIN `USER` u ON f.Faculty_ID = u.User_ID
-                WHERE dm.Department_ID = ?
-                  AND LOWER(dm.Role) NOT IN ('chair', 'department chair')
-                ORDER BY dm.Role ASC, u.User_LName ASC
-            ");
-            $mgrStmt->bind_param('i', $departmentId);
-            $mgrStmt->execute();
-            $departmentManagers = $mgrStmt->get_result()->fetch_all(MYSQLI_ASSOC);
-            $mgrStmt->close();
+            // Fetch current Department Roster members and non-Chair department positions.
+            $rosterMembers = getDepartmentRoster($conn, $departmentId);
+            $departmentManagers = getDepartmentOtherManagers($conn, $departmentId);
 
             if ($canWrite) {
-                // Dropdown options for offices.
-                $officeStmt = $conn->prepare("
-                    SELECT o.Office_ID, b.Building_Name, r.Room_NO
-                    FROM OFFICE o
-                    JOIN ROOM r ON o.Office_ID = r.Room_ID
-                    JOIN BUILDING b ON r.Building_ID = b.Building_ID
-                    ORDER BY b.Building_Name ASC, r.Room_NO ASC
-                ");
-                $officeStmt->execute();
-                $offices = $officeStmt->get_result()->fetch_all(MYSQLI_ASSOC);
-                $officeStmt->close();
-
-                // Faculty NOT yet assigned to this department (for the Department Roster assignment card).
-                $availStmt = $conn->prepare("
-                    SELECT f.Faculty_ID, f.Faculty_Type, f.Rank, u.User_FName, u.User_LName,
-                           (SELECT COUNT(*) FROM DEPARTMENT_ROSTER dr2 WHERE dr2.Faculty_ID = f.Faculty_ID) AS Current_Dept_Count,
-                           (SELECT COALESCE(SUM(dr3.Percent_Time), 0) FROM DEPARTMENT_ROSTER dr3 WHERE dr3.Faculty_ID = f.Faculty_ID) AS Current_Total_Percent
-                    FROM FACULTY f
-                    JOIN `USER` u ON f.Faculty_ID = u.User_ID
-                    WHERE f.Faculty_ID NOT IN (
-                        SELECT Faculty_ID FROM DEPARTMENT_ROSTER WHERE Department_ID = ?
-                    )
-                    ORDER BY u.User_LName ASC, u.User_FName ASC
-                ");
-                $availStmt->bind_param('i', $departmentId);
-                $availStmt->execute();
-                $availableFaculty = $availStmt->get_result()->fetch_all(MYSQLI_ASSOC);
-                $availStmt->close();
+                $offices = getAllOfficesWithDepartmentUsage($conn);
+                $availableFaculty = getAvailableFacultyForDepartment($conn, $departmentId);
             }
         }
     } catch (Throwable $e) {
@@ -523,10 +445,18 @@ if ($departmentId === false || $departmentId === null) {
                                     <label for="edit-department-office" class="form-label">Office (optional)</label>
                                     <select id="edit-department-office" name="office_id" class="form-select">
                                         <option value="">No office assigned</option>
-                                        <?php foreach ($offices as $office): ?>
+                                        <?php foreach ($offices as $office):
+                                            $assignedDeptId = !empty($office['Assigned_Department_ID']) ? (int)$office['Assigned_Department_ID'] : null;
+                                            $isOtherDeptOffice = ($assignedDeptId !== null && $assignedDeptId !== (int)$department['Department_ID']);
+                                            $officeLabel = $office['Building_Name'] . ' ' . $office['Room_NO'] . ' (' . $office['Office_ID'] . ')';
+                                            if ($isOtherDeptOffice) {
+                                                $officeLabel .= ' (Assigned to ' . $office['Assigned_Department_Name'] . ')';
+                                            }
+                                        ?>
                                             <option value="<?= escapeHtml($office['Office_ID']) ?>"
-                                                    <?= (string)($department['Office_ID'] ?? '') === (string)$office['Office_ID'] ? 'selected' : '' ?>>
-                                                <?= escapeHtml($office['Building_Name'] . ' ' . $office['Room_NO'] . ' (' . $office['Office_ID'] . ')') ?>
+                                                    <?= (string)($department['Office_ID'] ?? '') === (string)$office['Office_ID'] ? 'selected' : '' ?>
+                                                    <?= $isOtherDeptOffice ? 'disabled' : '' ?>>
+                                                <?= escapeHtml($officeLabel) ?>
                                             </option>
                                         <?php endforeach; ?>
                                     </select>
@@ -575,7 +505,7 @@ if ($departmentId === false || $departmentId === null) {
                 $program = $major;
                 $program['Program_Name'] = $major['Major_Name'];
                 $requiredCourses = $majorRequiredCourses[(int)$major['Major_ID']] ?? [];
-                include '../program_courses.php';
+                include __DIR__ . '/../program_courses.php';
             ?>
         <?php endforeach; ?>
 
@@ -586,7 +516,7 @@ if ($departmentId === false || $departmentId === null) {
                 $program = $minor;
                 $program['Program_Name'] = $minor['Minor_Name'];
                 $requiredCourses = $minorRequiredCourses[(int)$minor['Minor_ID']] ?? [];
-                include '../program_courses.php';
+                include __DIR__ . '/../program_courses.php';
             ?>
         <?php endforeach; ?>
     <?php endif; ?>

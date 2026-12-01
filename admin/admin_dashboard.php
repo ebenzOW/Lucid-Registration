@@ -4,6 +4,26 @@ require_once '../db_connect.php';
 require_once __DIR__ . '/../includes/ui_helpers.php';
 
 $admin_id = (int)$userID;
+
+$advStmt = $conn->prepare("
+    SELECT
+        COUNT(*) AS total_ft_faculty,
+        SUM(CASE WHEN COALESCE(ac.advisee_cnt, 0) < 15 THEN 1 ELSE 0 END) AS eligible_faculty_count,
+        SUM(CASE WHEN COALESCE(ac.advisee_cnt, 0) >= 15 THEN 1 ELSE 0 END) AS full_faculty_count
+    FROM FULL_TIME_FACULTY ft
+    LEFT JOIN (
+        SELECT Faculty_ID, COUNT(*) AS advisee_cnt
+        FROM ADVISOR_STUDENT
+        GROUP BY Faculty_ID
+    ) ac ON ft.Faculty_ID = ac.Faculty_ID
+");
+$advStmt->execute();
+$advisingOverview = $advStmt->get_result()->fetch_assoc() ?: [
+    'total_ft_faculty'       => 0,
+    'eligible_faculty_count' => 0,
+    'full_faculty_count'     => 0,
+];
+$advStmt->close();
 ?>
 <!DOCTYPE html>
 <html lang="en">
@@ -72,12 +92,49 @@ $admin_id = (int)$userID;
             <div class="col-md-4">
                 <div class="card h-100 shadow-sm border-0">
                     <div class="card-body p-4 d-flex flex-column">
-                        <h5 class="fw-bold text-dark mb-2">Create Course Section</h5>
+                        <h5 class="fw-bold text-dark mb-2">Manage Schedule &amp; Course Sections</h5>
                         <p class="text-secondary small flex-grow-1">
-                            Schedule new course sections for future semesters with instructor teaching load validations, time slots, room assignments, and seat capacities.
+                            View and filter the university master schedule, inspect section rosters and attendance matrices, edit existing offerings, and schedule new course sections.
                         </p>
-                        <a href="create_course_section.php" class="btn btn-outline-primary btn-sm mt-2">
-                            Create Section &rarr;
+                        <div class="d-flex flex-wrap gap-2 mt-2">
+                            <a href="master_schedule.php" class="btn btn-primary btn-sm">
+                                View Master Schedule &rarr;
+                            </a>
+                            <?php if ((int)($_SESSION['Security_Level'] ?? 1) >= 2): ?>
+                                <a href="create_course_section.php" class="btn btn-success btn-sm">
+                                    + Create Section
+                                </a>
+                            <?php else: ?>
+                                <button type="button" class="btn btn-success btn-sm" disabled title="Requires Security Level 2 or higher">
+                                    + Create Section
+                                </button>
+                            <?php endif; ?>
+                        </div>
+                    </div>
+                </div>
+            </div>
+            <div class="col-md-4">
+                <div class="card h-100 shadow-sm border-0">
+                    <div class="card-body p-4 d-flex flex-column">
+                        <h5 class="fw-bold text-dark mb-2">Manage Enrollments</h5>
+                        <p class="text-secondary small flex-grow-1">
+                            Add or drop students in course sections within open academic registration and drop deadlines.
+                        </p>
+                        <a href="manage_enrollments.php" class="btn btn-primary btn-sm mt-2">
+                            Manage Enrollments &rarr;
+                        </a>
+                    </div>
+                </div>
+            </div>
+            <div class="col-md-4">
+                <div class="card h-100 shadow-sm border-0">
+                    <div class="card-body p-4 d-flex flex-column">
+                        <h5 class="fw-bold text-dark mb-2">Manage Time Slots &amp; Periods</h5>
+                        <p class="text-secondary small flex-grow-1">
+                            View university days, configure class periods, and create or manage reusable time slots.
+                        </p>
+                        <a href="manage_time_slots.php" class="btn btn-outline-primary btn-sm mt-2">
+                            Manage Time Slots &rarr;
                         </a>
                     </div>
                 </div>
@@ -141,6 +198,10 @@ $admin_id = (int)$userID;
                         <p class="text-secondary small flex-grow-1">
                             Inspect student advisor assignments, review faculty advisee rosters, verify advising capacities (max 15), and assign eligible full-time faculty.
                         </p>
+                        <div class="small text-primary fw-semibold mb-2">
+                            Eligible Faculty: <?= (int)$advisingOverview['eligible_faculty_count'] ?>
+                            <span class="text-muted fw-normal">(<?= (int)$advisingOverview['full_faculty_count'] ?> of <?= (int)$advisingOverview['total_ft_faculty'] ?> Full-Time at 15/15 capacity)</span>
+                        </div>
                         <a href="manage_advisors.php" class="btn btn-outline-primary btn-sm mt-2">
                             Manage Advising &rarr;
                         </a>

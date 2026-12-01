@@ -79,12 +79,16 @@ if ($minorsRes) {
 $minorsStmt->close();
 
 // Suggested IDs for modal generation
-$maxMajStmt = $conn->query("SELECT MAX(Major_ID) AS MaxID FROM MAJORS");
-$maxMajRow = $maxMajStmt ? $maxMajStmt->fetch_assoc() : null;
+$maxMajStmt = $conn->prepare("SELECT MAX(Major_ID) AS MaxID FROM MAJORS");
+$maxMajStmt->execute();
+$maxMajRow = $maxMajStmt->get_result()->fetch_assoc();
+$maxMajStmt->close();
 $suggestedMajorID = ($maxMajRow && $maxMajRow['MaxID']) ? ((int)$maxMajRow['MaxID'] + 1) : 101;
 
-$maxMinStmt = $conn->query("SELECT MAX(Minor_ID) AS MaxID FROM MINORS");
-$maxMinRow = $maxMinStmt ? $maxMinStmt->fetch_assoc() : null;
+$maxMinStmt = $conn->prepare("SELECT MAX(Minor_ID) AS MaxID FROM MINORS");
+$maxMinStmt->execute();
+$maxMinRow = $maxMinStmt->get_result()->fetch_assoc();
+$maxMinStmt->close();
 $suggestedMinorID = ($maxMinRow && $maxMinRow['MaxID']) ? ((int)$maxMinRow['MaxID'] + 1) : 201;
 
 $canWrite = ((int)($_SESSION['Security_Level'] ?? 1) >= 2);

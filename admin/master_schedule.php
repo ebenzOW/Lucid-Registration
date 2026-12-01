@@ -10,11 +10,18 @@
 
 require_once 'admin_guard.php';
 $admin_id = (int)$userID;
+$secLevel = (int)($_SESSION['Security_Level'] ?? 1);
+$canWrite = ($secLevel >= 2);
 
 require_once '../db_connect.php';
 require_once __DIR__ . '/../includes/ui_helpers.php';
 require_once __DIR__ . '/../includes/schedule_helpers.php';
 require_once __DIR__ . '/../includes/faculty_helpers.php';
+
+$enrollmentCsrfToken = getCsrfToken('admin_enrollment_csrf');
+$successMessage = $_SESSION['success_message'] ?? null;
+$errorMessage   = $_SESSION['error_message'] ?? null;
+unset($_SESSION['success_message'], $_SESSION['error_message']);
 
 // 1. Fetch Dropdown Filter Options
 $filterOptions = getMasterScheduleFilterOptions($conn);
@@ -93,6 +100,7 @@ if ($roster_crn) {
                ts.Time_Slot_Day, p.Start_Time, p.End_Time,
                b.Building_Name, r.Room_NO,
                s.Semester_Name, s.Semester_Year, s.End_Date,
+               (ir.Last_Day_Of_Dropping_Course IS NOT NULL AND CURRENT_DATE() <= ir.Last_Day_Of_Dropping_Course) AS is_drop_open,
                COALESCE(CONCAT(u_fac.User_FName, ' ', u_fac.User_LName), 'Staff') AS Instructor_Name
         FROM COURSE_SECTIONS cs
         JOIN COURSES c ON cs.Course_ID = c.Course_ID
@@ -102,6 +110,7 @@ if ($roster_crn) {
         JOIN ROOM r ON cs.Room_ID = r.Room_ID
         JOIN BUILDING b ON r.Building_ID = b.Building_ID
         LEFT JOIN SEMESTER s ON cs.Semester_ID = s.Semester_ID
+        LEFT JOIN INFORMATION_RELATION ir ON cs.Semester_ID = ir.Semester_ID
         LEFT JOIN FACULTY f ON cs.Faculty_ID = f.Faculty_ID
         LEFT JOIN `USER` u_fac ON f.Faculty_ID = u_fac.User_ID
         WHERE cs.CRN = ?
@@ -176,14 +185,34 @@ if ($attendance_crn) {
                 </p>
             </div>
             <div class="d-flex gap-2">
-                <a href="create_course_section.php" class="btn btn-success shadow-sm">
-                    + Create Course Section
-                </a>
+                <?php if ($canWrite): ?>
+                    <a href="create_course_section.php" class="btn btn-success shadow-sm">
+                        + Create Course Section
+                    </a>
+                <?php else: ?>
+                    <button type="button" class="btn btn-success shadow-sm" disabled title="Requires Security Level 2 or higher">
+                        + Create Course Section
+                    </button>
+                <?php endif; ?>
                 <a href="admin_dashboard.php" class="btn btn-outline-secondary shadow-sm">
                     &larr; Return to Dashboard
                 </a>
             </div>
         </div>
+
+        <?php if ($successMessage): ?>
+            <div class="alert alert-success alert-dismissible fade show shadow-sm mb-4" role="alert">
+                <strong>Success:</strong> <?= htmlspecialchars($successMessage, ENT_QUOTES, 'UTF-8') ?>
+                <button type="button" class="btn-close" data-bs-dismiss="alert" aria-label="Close"></button>
+            </div>
+        <?php endif; ?>
+
+        <?php if ($errorMessage): ?>
+            <div class="alert alert-danger alert-dismissible fade show shadow-sm mb-4" role="alert">
+                <strong>Error:</strong> <?= htmlspecialchars($errorMessage, ENT_QUOTES, 'UTF-8') ?>
+                <button type="button" class="btn-close" data-bs-dismiss="alert" aria-label="Close"></button>
+            </div>
+        <?php endif; ?>
 
         <!-- Semester KPI & Deadline Summary Banner -->
         <div class="card shadow-sm border-0 mb-4">
@@ -542,6 +571,8 @@ if ($attendance_crn) {
                         </div>
                     <?php else: 
                         $isPastRoster = isPastSemester($rosterSection) || (($rosterSection['Status'] ?? '') === 'Past');
+                        $canDropFromRoster = ($canWrite && ($rosterSection['Status'] ?? 'Active') === 'Active' && !empty($rosterSection['is_drop_open']));
+                        $rosterSemLabel = trim(($rosterSection['Semester_Name'] ?? '') . ' ' . ($rosterSection['Semester_Year'] ?? ''));
                     ?>
                         <div class="table-responsive">
                             <table class="table table-hover table-striped mb-0 align-middle">
@@ -560,7 +591,7 @@ if ($attendance_crn) {
                                             <th class="text-center">Final Exam Grade</th>
                                             <th class="text-center">Final Course Grade</th>
                                         <?php endif; ?>
-                                        <th class="text-end pe-3">Profile</th>
+                                        <th class="text-end pe-3">Actions</th>
                                     </tr>
                                 </thead>
                                 <tbody>
@@ -595,10 +626,24 @@ if ($attendance_crn) {
                                                     <?= !empty($st['Grade']) ? '<span class="badge bg-success">' . htmlspecialchars($st['Grade'], ENT_QUOTES, 'UTF-8') . '</span>' : '<span class="text-muted">&mdash;</span>' ?>
                                                 </td>
                                             <?php endif; ?>
-                                            <td class="text-end pe-3">
+                                            <td class="text-end pe-3 text-nowrap">
                                                 <a href="../user_profile.php?user_id=<?= (int)$st['Student_ID'] ?>" class="btn btn-outline-primary btn-sm py-0 px-2" style="font-size: 0.8rem;">
                                                     View &rarr;
                                                 </a>
+                                                <?php if ($canDropFromRoster): ?>
+                                                    <button type="button"
+                                                            class="btn btn-outline-danger btn-sm py-0 px-2 ms-1"
+                                                            style="font-size: 0.8rem;"
+                                                            data-bs-toggle="modal"
+                                                            data-bs-target="#rosterDropConfirmModal"
+                                                            data-student-id="<?= (int)$st['Student_ID'] ?>"
+                                                            data-student-name="<?= htmlspecialchars($st['full_name'], ENT_QUOTES, 'UTF-8') ?>"
+                                                            data-crn="<?= (int)$rosterSection['CRN'] ?>"
+                                                            data-course="<?= htmlspecialchars($rosterSection['Course_ID'] . ' — ' . $rosterSection['Course_Name'], ENT_QUOTES, 'UTF-8') ?>"
+                                                            data-semester="<?= htmlspecialchars($rosterSemLabel, ENT_QUOTES, 'UTF-8') ?>">
+                                                        Drop
+                                                    </button>
+                                                <?php endif; ?>
                                             </td>
                                         </tr>
                                     <?php endforeach; ?>
@@ -776,12 +821,76 @@ if ($attendance_crn) {
             </div>
         </div>
 
+        <!-- Reusable Roster Drop Warning Confirmation Modal -->
+        <div class="modal fade" id="rosterDropConfirmModal" tabindex="-1" aria-labelledby="rosterDropConfirmModalLabel" aria-hidden="true">
+            <div class="modal-dialog modal-dialog-centered">
+                <div class="modal-content border-danger">
+                    <form method="POST" action="manage_enrollments_process.php">
+                        <input type="hidden" name="csrf_token" value="<?= htmlspecialchars($enrollmentCsrfToken, ENT_QUOTES, 'UTF-8') ?>">
+                        <input type="hidden" name="action" value="drop">
+                        <input type="hidden" name="student_id" id="rosterDropStudentId" value="">
+                        <input type="hidden" name="crn" id="rosterDropCrn" value="">
+                        <input type="hidden" name="semester" value="<?= (int)$selected_sem_id ?>">
+                        <input type="hidden" name="roster_crn" value="<?= (int)($roster_crn ?? 0) ?>">
+                        <input type="hidden" name="return_to" value="master_schedule">
+
+                        <div class="modal-header bg-danger text-white">
+                            <h5 class="modal-title fw-bold" id="rosterDropConfirmModalLabel">Confirm Student Course Drop</h5>
+                            <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="Close"></button>
+                        </div>
+                        <div class="modal-body">
+                            <p class="mb-2">You are about to drop the following student from this section roster:</p>
+                            <ul class="list-group list-group-flush border rounded mb-3 small">
+                                <li class="list-group-item d-flex justify-content-between">
+                                    <span class="text-muted">Student:</span>
+                                    <strong id="rosterDropStudentDisplay"></strong>
+                                </li>
+                                <li class="list-group-item d-flex justify-content-between">
+                                    <span class="text-muted">Course &amp; CRN:</span>
+                                    <strong id="rosterDropCourseDisplay"></strong>
+                                </li>
+                                <li class="list-group-item d-flex justify-content-between">
+                                    <span class="text-muted">Semester:</span>
+                                    <strong id="rosterDropSemesterDisplay"></strong>
+                                </li>
+                            </ul>
+                            <div class="alert alert-danger mb-0 small fw-semibold">
+                                Dropping this course will permanently remove the student's attendance records and midterm/final grade data for this section, and notify the student on their dashboard.
+                            </div>
+                        </div>
+                        <div class="modal-footer">
+                            <button type="button" class="btn btn-outline-secondary btn-sm" data-bs-dismiss="modal">Cancel</button>
+                            <button type="submit" class="btn btn-danger btn-sm fw-semibold">Confirm Drop &amp; Clear Records</button>
+                        </div>
+                    </form>
+                </div>
+            </div>
+        </div>
+
     </div>
 
     <!-- Bootstrap 5.3 JS Bundle -->
     <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js"></script>
     <script>
     document.addEventListener('DOMContentLoaded', function() {
+        const rosterDropModal = document.getElementById('rosterDropConfirmModal');
+        if (rosterDropModal) {
+            rosterDropModal.addEventListener('show.bs.modal', function(event) {
+                const btn = event.relatedTarget;
+                if (!btn) return;
+                const sid = btn.getAttribute('data-student-id') || '';
+                const sname = btn.getAttribute('data-student-name') || '';
+                const crn = btn.getAttribute('data-crn') || '';
+                const course = btn.getAttribute('data-course') || '';
+                const sem = btn.getAttribute('data-semester') || '';
+
+                document.getElementById('rosterDropStudentId').value = sid;
+                document.getElementById('rosterDropCrn').value = crn;
+                document.getElementById('rosterDropStudentDisplay').textContent = sname + ' (ID: ' + sid + ')';
+                document.getElementById('rosterDropCourseDisplay').textContent = course + ' (CRN: ' + crn + ')';
+                document.getElementById('rosterDropSemesterDisplay').textContent = sem;
+            });
+        }
         const prereqModal = document.getElementById('prereqModal');
         if (prereqModal) {
             prereqModal.addEventListener('show.bs.modal', function(event) {

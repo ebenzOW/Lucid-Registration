@@ -12,7 +12,7 @@ require_once __DIR__ . '/../includes/schedule_helpers.php';
 require_once __DIR__ . '/../includes/student_helpers.php';
 
 if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
-    header("Location: dashboard.php");
+    header("Location: faculty_dashboard.php");
     exit;
 }
 
@@ -22,20 +22,21 @@ $returnTab = in_array($_POST['return_tab'] ?? '', ['roster', 'attendance', 'grad
 
 if ($crn <= 0) {
     $_SESSION['error_message'] = "Invalid section requested.";
-    header("Location: dashboard.php");
+    header("Location: faculty_dashboard.php");
     exit;
 }
 
 $currentSemId = getCurrentSemesterId($conn);
 
-// Verify section belongs to logged-in faculty and is Current Semester
+// Verify section belongs to logged-in faculty, is Current Semester, and is not Past or Cancelled
 $sec = null;
 if ($currentSemId !== null) {
     $secStmt = $conn->prepare("
-        SELECT cs.CRN, cs.Semester_ID, ir.Date_Of_Midterm_Grade_Recording, ir.Date_Of_Final_Grades_Recording
+        SELECT cs.CRN, cs.Semester_ID, cs.Status, ir.Date_Of_Midterm_Grade_Recording, ir.Date_Of_Final_Grades_Recording
         FROM COURSE_SECTIONS cs
         JOIN INFORMATION_RELATION ir ON cs.Semester_ID = ir.Semester_ID
         WHERE cs.CRN = ? AND cs.Faculty_ID = ? AND cs.Semester_ID = ?
+          AND COALESCE(cs.Status, 'Active') NOT IN ('Past', 'Cancelled')
     ");
     $secStmt->bind_param("iii", $crn, $faculty_id, $currentSemId);
     $secStmt->execute();
@@ -45,7 +46,7 @@ if ($currentSemId !== null) {
 
 if (!$sec) {
     $_SESSION['error_message'] = "Unauthorized or section not eligible for grading/attendance.";
-    header("Location: dashboard.php");
+    header("Location: faculty_dashboard.php");
     exit;
 }
 
@@ -57,7 +58,7 @@ try {
         case 'submit_midterm':
             if (!isWithinGradeWindow($sec['Date_Of_Midterm_Grade_Recording'], 72)) {
                 $_SESSION['error_message'] = "Can not submit grades outside of time-window.";
-                header("Location: dashboard.php?roster_crn={$crn}&tab=grades#section-workspace");
+                header("Location: faculty_dashboard.php?roster_crn={$crn}&tab=grades#section-workspace");
                 exit;
             }
 
@@ -93,13 +94,13 @@ try {
             $conn->commit();
             $inTransaction = false;
             $_SESSION['success_message'] = "Midterm grades submitted successfully.";
-            header("Location: dashboard.php?roster_crn={$crn}&tab=grades#section-workspace");
+            header("Location: faculty_dashboard.php?roster_crn={$crn}&tab=grades#section-workspace");
             exit;
 
         case 'submit_final':
             if (!isWithinGradeWindow($sec['Date_Of_Final_Grades_Recording'], 72)) {
                 $_SESSION['error_message'] = "Can not submit grades outside of time-window.";
-                header("Location: dashboard.php?roster_crn={$crn}&tab=grades#section-workspace");
+                header("Location: faculty_dashboard.php?roster_crn={$crn}&tab=grades#section-workspace");
                 exit;
             }
 
@@ -136,14 +137,14 @@ try {
             $conn->commit();
             $inTransaction = false;
             $_SESSION['success_message'] = "Final grades averaged with midterm grades and submitted successfully.";
-            header("Location: dashboard.php?roster_crn={$crn}&tab=grades#section-workspace");
+            header("Location: faculty_dashboard.php?roster_crn={$crn}&tab=grades#section-workspace");
             exit;
 
         case 'submit_attendance':
             $meetingMeta = getSectionMeetingDates($conn, $crn);
             if (!$meetingMeta['is_live_now']) {
                 $_SESSION['error_message'] = "Cannot submit attendance outside the scheduled class date and time-slot.";
-                header("Location: dashboard.php?roster_crn={$crn}&tab=attendance#section-workspace");
+                header("Location: faculty_dashboard.php?roster_crn={$crn}&tab=attendance#section-workspace");
                 exit;
             }
 
@@ -182,12 +183,12 @@ try {
             $conn->commit();
             $inTransaction = false;
             $_SESSION['success_message'] = "Attendance submission successful";
-            header("Location: dashboard.php?roster_crn={$crn}&tab=attendance#section-workspace");
+            header("Location: faculty_dashboard.php?roster_crn={$crn}&tab=attendance#section-workspace");
             exit;
 
         default:
             $_SESSION['error_message'] = "Unrecognized action requested.";
-            header("Location: dashboard.php?roster_crn={$crn}&tab={$returnTab}#section-workspace");
+            header("Location: faculty_dashboard.php?roster_crn={$crn}&tab={$returnTab}#section-workspace");
             exit;
     }
 } catch (Exception $e) {
@@ -196,6 +197,6 @@ try {
         $inTransaction = false;
     }
     $_SESSION['error_message'] = "Transaction error: " . $e->getMessage();
-    header("Location: dashboard.php?roster_crn={$crn}&tab={$returnTab}#section-workspace");
+    header("Location: faculty_dashboard.php?roster_crn={$crn}&tab={$returnTab}#section-workspace");
     exit;
 }
