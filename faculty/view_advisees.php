@@ -64,7 +64,7 @@ $isPartTimeFaculty = (stripos((string)($facultyProfile['Faculty_Type'] ?? ''), '
                                     <th>Major(s)</th>
                                     <th class="text-center">Earned Credits</th>
                                     <th class="text-center">Holds</th>
-                                    <th class="text-center">Degree Audit</th>
+                                    <th class="text-center">Academic Records</th>
                                 </tr>
                             </thead>
                             <tbody>
@@ -91,9 +91,9 @@ $isPartTimeFaculty = (stripos((string)($facultyProfile['Faculty_Type'] ?? ''), '
                                                 <span class="badge bg-success">Clear</span>
                                             <?php endif; ?>
                                         </td>
-                                        <td class="text-center">
-                                            <a href="advisee_degree_audit.php?student_id=<?= (int)$adv['Student_ID'] ?>"
-                                               class="btn btn-outline-primary btn-sm text-nowrap">View Degree Audit</a>
+                                        <td class="text-center text-nowrap">
+                                            <a href="advisee_degree_audit.php?student_id=<?= (int)$adv['Student_ID'] ?>" class="btn btn-outline-primary btn-sm">Degree Audit</a>
+                                            <a href="advisee_transcript.php?student_id=<?= (int)$adv['Student_ID'] ?>" class="btn btn-outline-secondary btn-sm ms-1">Transcript</a>
                                         </td>
                                     </tr>
                                 <?php endforeach; ?>

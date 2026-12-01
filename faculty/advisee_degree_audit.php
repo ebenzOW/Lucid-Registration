@@ -76,7 +76,8 @@ $progressIPPct     = ($degreeTarget > 0) ? min(100 - $progressEarnedPct, round((
                 <h2 class="fw-bold mb-1">Academic Degree Audit</h2>
                 
             </div>
-            <div>
+            <div class="d-flex flex-wrap gap-2">
+                <a href="advisee_transcript.php?student_id=<?= (int)$student_id ?>" class="btn btn-outline-primary btn-sm">View Transcript</a>
                 <a href="view_advisees.php" class="btn btn-outline-secondary btn-sm">&larr; Back to Advisees</a>
             </div>
         </div>
